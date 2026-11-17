@@ -15,7 +15,8 @@ use windows::Win32::Security::Cryptography::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::files::{self, File};
-use crate::settings::whole;
+use crate::manifest::{MAX_MANIFEST, current, parse};
+pub use crate::manifest::{Manifest, show};
 use std::time::{Duration, Instant};
 
 /// The public half of the release key, X then Y. The private half is kept encrypted with
@@ -33,76 +34,10 @@ const SOURCES: [&str; 2] = [
     "https://got.az/azer/goby/releases/download/latest/goby-update",
 ];
 
-/// Larger than any real manifest or executable; a host sending more is not trusted with it.
-const MAX_MANIFEST: usize = 4 * 1024;
-const MAX_EXE: u64 = 32 * 1024 * 1024;
-
 /// Whole-request limits. Each socket wait is bounded on its own too, but a peer that sends a
 /// byte every few seconds never trips those, so a download needs a limit on the whole.
 const FETCH_WITHIN: Duration = Duration::from_secs(60);
 const DOWNLOAD_WITHIN: Duration = Duration::from_secs(600);
-
-pub type Version = (u32, u32, u32);
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Manifest {
-    pub version: Version,
-    pub size: u64,
-    pub sha256: [u8; 32],
-    /// Where the executable can be downloaded, tried in order.
-    pub urls: Vec<String>,
-}
-
-pub fn parse_version(s: &str) -> Option<Version> {
-    let mut parts = s.trim().split('.').map(|p| whole(p).and_then(|n| u32::try_from(n).ok()));
-    let v = (parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then_some(v)
-}
-
-pub fn current() -> Version {
-    parse_version(env!("CARGO_PKG_VERSION")).unwrap_or_default()
-}
-
-pub fn show(v: Version) -> String {
-    format!("{}.{}.{}", v.0, v.1, v.2)
-}
-
-fn hex32(s: &str) -> Option<[u8; 32]> {
-    let s = s.as_bytes();
-    if s.len() != 64 {
-        return None;
-    }
-    let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
-    let mut out = [0u8; 32];
-    for (i, pair) in s.chunks(2).enumerate() {
-        out[i] = digit(pair[0])? << 4 | digit(pair[1])?;
-    }
-    Some(out)
-}
-
-/// The manifest, strictly: a header line, then `version`, `size`, `sha256` and one or more
-/// `url` lines. Anything else, an http address or a size past the limit is refused whole.
-pub fn parse(text: &str) -> Option<Manifest> {
-    let mut lines = text.lines();
-    if lines.next()? != "goby update" {
-        return None;
-    }
-    let (mut version, mut size, mut sha256, mut urls) = (None, None, None, Vec::new());
-    for line in lines.filter(|l| !l.is_empty()) {
-        let (key, value) = line.split_once(' ')?;
-        match key {
-            "version" if version.is_none() => version = Some(parse_version(value)?),
-            "size" if size.is_none() => size = Some(whole(value).filter(|s| (1..=MAX_EXE).contains(s))?),
-            "sha256" if sha256.is_none() => sha256 = Some(hex32(value)?),
-            "url" if value.starts_with("https://") && !value.contains(char::is_whitespace) => {
-                urls.push(value.to_string())
-            }
-            _ => return None,
-        }
-    }
-    (!urls.is_empty()).then_some(())?;
-    Some(Manifest { version: version?, size: size?, sha256: sha256?, urls })
-}
 
 /// `None` when Windows could not hash, so that nothing is ever compared with a hash that
 /// was not computed.
@@ -246,7 +181,7 @@ fn fetch(source: &str) -> Option<Manifest> {
 /// The newest verified release on either host, when it is newer than this one. A host
 /// offering an older version, as one replaying an old manifest would, is ignored.
 pub fn check() -> Option<Manifest> {
-    SOURCES.iter().filter_map(|s| fetch(s)).filter(|m| m.version > current()).max_by_key(|m| m.version)
+    crate::manifest::newest(SOURCES.iter().filter_map(|s| fetch(s)), current())
 }
 
 /// Downloads the release, checks its size and SHA-256 against the signed manifest, and
@@ -277,40 +212,7 @@ pub fn tidy() {
 mod tests {
     use super::*;
 
-    const SHA: &str = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986";
-
-    fn manifest(extra: &str) -> String {
-        format!("goby update\nversion 1.2.3\nsize 1000\nsha256 {SHA}\nurl https://example.org/a.exe\n{extra}")
-    }
-
-    #[test]
-    fn a_well_formed_manifest_parses() {
-        let m = parse(&manifest("url https://example.net/b.exe\n")).unwrap();
-        assert_eq!(m.version, (1, 2, 3));
-        assert_eq!(m.size, 1000);
-        assert_eq!(m.sha256[0], 0x39);
-        assert_eq!(m.urls, ["https://example.org/a.exe", "https://example.net/b.exe"]);
-    }
-
-    #[test]
-    fn anything_unexpected_refuses_the_whole_manifest() {
-        assert!(parse(&manifest("url http://example.org/plain.exe\n")).is_none());
-        assert!(parse(&manifest("run calc.exe\n")).is_none());
-        assert!(parse(&manifest("version 9.9.9\n")).is_none());
-        assert!(parse(&manifest("").replace("goby update", "goby")).is_none());
-        assert!(parse(&manifest("").replace("size 1000", "size 999999999")).is_none());
-        assert!(parse(&manifest("").replace(SHA, "abc")).is_none());
-        assert!(parse("goby update\nversion 1.2.3\nsize 10\nsha256 00\n").is_none());
-    }
-
-    #[test]
-    fn versions_compare_by_number_not_by_text() {
-        assert!(parse_version("0.10.0") > parse_version("0.9.9"));
-        assert_eq!(parse_version("1.2"), None);
-        assert_eq!(parse_version("1.2.3.4"), None);
-        assert_eq!(parse_version("1.x.3"), None);
-        assert_eq!(show((0, 3, 0)), "0.3.0");
-    }
+    use crate::manifest::hex32;
 
     #[test]
     fn a_body_arrives_whole_in_chunks_within_its_limits() {
@@ -373,13 +275,30 @@ mod tests {
         let message = include_bytes!("../tests/update/goby-update.txt");
         let signature = include_bytes!("../tests/update/goby-update.sig");
         assert!(verify_with(key, message, signature));
-        let mut changed = message.to_vec();
-        changed[20] ^= 1;
-        assert!(!verify_with(key, &changed, signature));
-        let mut forged = signature.to_vec();
-        forged[10] ^= 1;
-        assert!(!verify_with(key, message, &forged));
-        assert!(!verify_with(key, message, &signature[..63]));
+        // One flipped bit anywhere in the manifest, or in its signature, and nothing passes.
+        for i in 0..message.len() {
+            for bit in 0..8u8 {
+                let mut changed = message.to_vec();
+                changed[i] ^= 1 << bit;
+                assert!(!verify_with(key, &changed, signature), "manifest byte {i}, bit {bit}");
+            }
+        }
+        for i in 0..signature.len() {
+            for bit in 0..8u8 {
+                let mut forged = signature.to_vec();
+                forged[i] ^= 1 << bit;
+                assert!(!verify_with(key, message, &forged), "signature byte {i}, bit {bit}");
+            }
+        }
+        // A newer version written into a manifest that was signed as another: refused.
+        let bumped = std::str::from_utf8(message).unwrap().replace("9.9.9", "9.9.10");
+        assert!(!verify_with(key, bumped.as_bytes(), signature));
+        // Truncated or padded signatures never reach the key.
+        let mut padded = signature.to_vec();
+        padded.push(0);
+        for forged in [&signature[..63], &signature[..0], &padded[..]] {
+            assert!(!verify_with(key, message, forged), "a {} byte signature", forged.len());
+        }
         // The test key is not the release key: Goby itself would refuse this manifest.
         assert!(!verify(message, signature));
     }

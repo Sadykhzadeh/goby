@@ -1,0 +1,245 @@
+//! The update manifest: its format, its version numbers and the choice of the newest release.
+//! Nothing here calls Windows, so the rules sit apart from the signature check and the
+//! fetching, which stay in update.rs.
+
+use crate::settings::whole;
+
+/// Larger than any real manifest; a host sending more is not trusted with it.
+pub const MAX_MANIFEST: usize = 4 * 1024;
+/// Larger than any real executable.
+pub const MAX_EXE: u64 = 32 * 1024 * 1024;
+
+pub type Version = (u32, u32, u32);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Manifest {
+    pub version: Version,
+    pub size: u64,
+    pub sha256: [u8; 32],
+    /// Where the executable can be downloaded, tried in order.
+    pub urls: Vec<String>,
+}
+
+pub fn parse_version(s: &str) -> Option<Version> {
+    let mut parts = s.trim().split('.').map(|p| whole(p).and_then(|n| u32::try_from(n).ok()));
+    let v = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(v)
+}
+
+pub fn current() -> Version {
+    parse_version(env!("CARGO_PKG_VERSION")).unwrap_or_default()
+}
+
+pub fn show(v: Version) -> String {
+    format!("{}.{}.{}", v.0, v.1, v.2)
+}
+
+pub fn hex32(s: &str) -> Option<[u8; 32]> {
+    let s = s.as_bytes();
+    if s.len() != 64 {
+        return None;
+    }
+    let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let mut out = [0u8; 32];
+    for (i, pair) in s.chunks(2).enumerate() {
+        out[i] = digit(pair[0])? << 4 | digit(pair[1])?;
+    }
+    Some(out)
+}
+
+/// `https://` and then a host: an address with nothing before the first `/` is no address.
+fn https(url: &str) -> bool {
+    url.strip_prefix("https://").is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+        && !url.contains(char::is_whitespace)
+}
+
+/// The manifest, strictly: a header line, then `version`, `size`, `sha256` and one or more
+/// `url` lines. Anything else, an http address or a size past the limit is refused whole.
+pub fn parse(text: &str) -> Option<Manifest> {
+    if text.len() > MAX_MANIFEST {
+        return None;
+    }
+    let mut lines = text.lines();
+    if lines.next()? != "goby update" {
+        return None;
+    }
+    let (mut version, mut size, mut sha256, mut urls) = (None, None, None, Vec::new());
+    for line in lines.filter(|l| !l.is_empty()) {
+        let (key, value) = line.split_once(' ')?;
+        match key {
+            "version" if version.is_none() => version = Some(parse_version(value)?),
+            "size" if size.is_none() => size = Some(whole(value).filter(|s| (1..=MAX_EXE).contains(s))?),
+            "sha256" if sha256.is_none() => sha256 = Some(hex32(value)?),
+            "url" if https(value) => urls.push(value.to_string()),
+            _ => return None,
+        }
+    }
+    (!urls.is_empty()).then_some(())?;
+    Some(Manifest { version: version?, size: size?, sha256: sha256?, urls })
+}
+
+/// The newest of `found` that is newer than `current`. A release equal to the running one is
+/// not an update, and an older one, as a replayed manifest would offer, is ignored.
+pub fn newest(found: impl IntoIterator<Item = Manifest>, current: Version) -> Option<Manifest> {
+    found.into_iter().filter(|m| m.version > current).max_by_key(|m| m.version)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHA: &str = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986";
+
+    fn manifest(extra: &str) -> String {
+        format!("goby update\nversion 1.2.3\nsize 1000\nsha256 {SHA}\nurl https://example.org/a.exe\n{extra}")
+    }
+
+    fn with(from: &str, to: &str) -> String {
+        manifest("").replace(from, to)
+    }
+
+    #[test]
+    fn a_well_formed_manifest_parses() {
+        let m = parse(&manifest("url https://example.net/b.exe\n")).unwrap();
+        assert_eq!(m.version, (1, 2, 3));
+        assert_eq!(m.size, 1000);
+        assert_eq!(m.sha256[0], 0x39);
+        assert_eq!(m.urls, ["https://example.org/a.exe", "https://example.net/b.exe"]);
+    }
+
+    #[test]
+    fn the_signed_fixture_is_a_manifest_this_parser_reads() {
+        let text = include_str!("../tests/update/goby-update.txt");
+        let m = parse(text).expect("the fixture the signature test checks");
+        assert_eq!((m.version, m.size), ((9, 9, 9), 1000));
+    }
+
+    #[test]
+    fn anything_unexpected_refuses_the_whole_manifest() {
+        assert!(parse(&manifest("url http://example.org/plain.exe\n")).is_none());
+        assert!(parse(&manifest("run calc.exe\n")).is_none());
+        assert!(parse(&manifest("version 9.9.9\n")).is_none());
+        assert!(parse(&with("goby update", "goby")).is_none());
+        assert!(parse(&with("size 1000", "size 999999999")).is_none());
+        assert!(parse(&with(SHA, "abc")).is_none());
+        assert!(parse("goby update\nversion 1.2.3\nsize 10\nsha256 00\n").is_none());
+    }
+
+    #[test]
+    fn a_missing_field_or_a_repeated_one_refuses_the_manifest() {
+        let sha = format!("sha256 {SHA}");
+        for line in ["version 1.2.3", "size 1000", sha.as_str(), "url https://example.org/a.exe"] {
+            assert!(parse(&with(&format!("{line}\n"), "")).is_none(), "without {line}");
+        }
+        assert!(parse(&manifest("size 1000\n")).is_none(), "size twice");
+        assert!(parse(&manifest(&format!("sha256 {SHA}\n"))).is_none(), "sha256 twice");
+        assert!(parse(&manifest("version 1.2.3\n")).is_none(), "version twice");
+        assert!(parse(&manifest("version\n")).is_none(), "a key with no value");
+        assert!(parse(&with("size 1000", "size 1000 ")).is_none(), "a trailing space is not a number");
+    }
+
+    #[test]
+    fn the_header_is_exact_and_blank_lines_are_skipped() {
+        assert!(parse(&with("goby update", "Goby update")).is_none());
+        assert!(parse(&with("goby update", "goby update ")).is_none());
+        assert!(parse(&with("goby update\n", "goby update\n\n")).is_some());
+        assert!(parse(&with("goby update\n", "goby update\r\n")).is_some(), "CRLF is what Windows writes");
+        assert!(parse("").is_none());
+    }
+
+    #[test]
+    fn urls_must_be_https_with_a_host_and_no_blanks() {
+        for url in [
+            "http://example.org/a.exe",
+            "HTTPS://example.org/a.exe",
+            "ftp://example.org/a.exe",
+            "file:///C:/a.exe",
+            "javascript:alert(1)",
+            "https:/example.org/a.exe",
+            "//example.org/a.exe",
+            "https://",
+            "https:///a.exe",
+            "https://example.org/a b.exe",
+            "https://example.org/a\tb.exe",
+            "https://example.org/a\rb.exe",
+        ] {
+            assert!(parse(&with("https://example.org/a.exe", url)).is_none(), "{url:?} was accepted");
+        }
+        // Any host: the signature is what decides where a release comes from, not the URL.
+        assert!(parse(&with("https://example.org/a.exe", "https://elsewhere.test/a.exe")).is_some());
+        assert!(parse(&with("url https://example.org/a.exe", "url  https://example.org/a.exe")).is_none());
+    }
+
+    #[test]
+    fn sizes_are_bounded_by_the_largest_executable_goby_allows() {
+        let size = |n: &str| parse(&with("size 1000", &format!("size {n}")));
+        assert_eq!(size("1").map(|m| m.size), Some(1));
+        assert_eq!(size(&MAX_EXE.to_string()).map(|m| m.size), Some(MAX_EXE));
+        assert!(size(&(MAX_EXE + 1).to_string()).is_none());
+        assert!(size("0").is_none());
+        assert!(size("1e3").is_none());
+        assert!(size("18446744073709551616").is_none());
+    }
+
+    #[test]
+    fn hashes_are_64_hex_digits() {
+        let hash = |h: &str| parse(&with(SHA, h)).map(|m| m.sha256);
+        assert_eq!(hash(&SHA.to_uppercase()), hash(SHA), "either case is the same hash");
+        assert!(hash(&SHA[..63]).is_none());
+        assert!(hash(&format!("{SHA}0")).is_none());
+        assert!(hash(&format!("{}g", &SHA[..63])).is_none());
+        assert!(hash(&format!("{} ", &SHA[..63])).is_none());
+    }
+
+    #[test]
+    fn a_manifest_past_the_size_limit_is_refused_before_it_is_read() {
+        let link = "url https://example.org/a.exe\n";
+        let mut big = manifest("");
+        while big.len() <= MAX_MANIFEST {
+            big.push_str(link);
+        }
+        assert!(parse(&big).is_none());
+        assert!(parse(&"url https://example.org/a.exe\n".repeat(10 * 1024 * 1024 / 30)).is_none(), "10 MB");
+        let mut exact = manifest("");
+        exact.push_str(&"\n".repeat(MAX_MANIFEST - exact.len()));
+        assert_eq!(exact.len(), MAX_MANIFEST);
+        assert!(parse(&exact).is_some(), "the limit itself is allowed");
+    }
+
+    #[test]
+    fn versions_compare_by_number_not_by_text() {
+        assert!(parse_version("0.10.0") > parse_version("0.9.9"));
+        assert_eq!(parse_version(" 1.2.3 "), Some((1, 2, 3)));
+        assert_eq!(parse_version("4294967295.0.0"), Some((u32::MAX, 0, 0)));
+        assert_eq!(parse_version("4294967296.0.0"), None);
+        assert_eq!(parse_version("1.2"), None);
+        assert_eq!(parse_version("1.2.3.4"), None);
+        assert_eq!(parse_version("1.x.3"), None);
+        assert_eq!(parse_version("1..3"), None);
+        assert_eq!(parse_version("-1.2.3"), None);
+        assert_eq!(parse_version(""), None);
+        assert_eq!(show((0, 3, 0)), "0.3.0");
+    }
+
+    #[test]
+    fn only_a_newer_release_is_offered() {
+        let at = |v: &str| parse(&with("version 1.2.3", &format!("version {v}"))).unwrap();
+        let now = (1, 2, 3);
+        assert!(newest([at("1.2.3")], now).is_none(), "the same version is not an update");
+        assert!(newest([at("1.2.2")], now).is_none(), "an older one replayed is ignored");
+        assert_eq!(newest([at("1.2.4")], now).map(|m| m.version), Some((1, 2, 4)));
+        // Two hosts answer: the newer wins, whichever comes first.
+        let found = [at("1.2.5"), at("1.3.0"), at("1.2.4")];
+        assert_eq!(newest(found, now).map(|m| m.version), Some((1, 3, 0)));
+        assert_eq!(newest([at("0.10.0"), at("0.9.9")], (0, 9, 9)).map(|m| m.version), Some((0, 10, 0)));
+        assert!(newest(Vec::new(), now).is_none());
+    }
+
+    #[test]
+    #[ignore = "the format is strict, but the number reader takes a '+' and leading zeros; the owner decides"]
+    fn a_plus_sign_or_leading_zeros_are_refused_as_the_format_is_strict() {
+        assert!(parse(&with("version 1.2.3", "version +1.2.3")).is_none());
+        assert!(parse(&with("version 1.2.3", "version 01.2.3")).is_none());
+        assert!(parse(&with("size 1000", "size +1000")).is_none());
+    }
+}

@@ -12,6 +12,7 @@ mod hotkeys;
 mod icon;
 mod install;
 mod lang;
+mod manifest;
 mod policy;
 mod settings;
 mod theme;
