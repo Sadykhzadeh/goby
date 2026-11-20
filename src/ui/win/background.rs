@@ -8,6 +8,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::{Win, make_icon};
 use crate::lang::{tr, trf};
+use crate::settings::signed;
 use crate::ui::Fav;
 use crate::{icon, tray, voices};
 
@@ -22,10 +23,12 @@ pub(super) enum TrayAct {
 }
 
 impl Win {
-    /// What the icon says on hover: the voice that is on, or that the effect is off.
+    /// What the icon says on hover: the voice that is on, with its pitch when it is moved, or
+    /// that the effect is off.
     pub(super) fn tip(&self) -> String {
         let voice = voices::ALL.get(self.voice).map_or("", |v| v.name());
         match self.settings.enabled {
+            true if self.settings.semitones != 0.0 => format!("Goby: {voice} {}", signed(self.settings.semitones)),
             true => format!("Goby: {voice}"),
             false => tr!("tray.off").into(),
         }
