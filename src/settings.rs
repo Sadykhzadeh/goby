@@ -339,12 +339,16 @@ impl Settings {
         // Notepad can put a byte-order mark in front of the first key when it saves.
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut s = Settings::default();
+        let mut has_voice = false;
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
             let v = v.trim();
             match k.trim() {
                 "input" => set(&mut s.input, v),
                 "output" => set(&mut s.output, v),
-                "voice" => set(&mut s.voice, v),
+                "voice" => {
+                    set(&mut s.voice, v);
+                    has_voice = true;
+                }
                 "semitones" => s.semitones = number(v, s.semitones, -12.0, 12.0),
                 "volume" => s.volume = number(v, s.volume, 0.0, 2.0),
                 "monitor" => s.monitor = v == "1",
@@ -371,7 +375,7 @@ impl Settings {
         }
         // Files from before the voice catalog stored an absolute pitch per preset; as an
         // offset on top of a voice that would double it, so start those from zero.
-        if !text.lines().any(|l| l.trim_start().starts_with("voice=")) {
+        if !has_voice {
             s.semitones = 0.0;
         }
         s
@@ -551,6 +555,18 @@ mod tests {
         let s = Settings::parse("preset=1\nsemitones=8\nvolume=1\n");
         assert_eq!(s.semitones, 0.0);
         assert_eq!(s.voice, "minion");
+    }
+
+    /// Whitespace around the key is allowed everywhere else, so it cannot make a file look like
+    /// one from before the voice catalog and drop the pitch.
+    #[test]
+    fn spaces_around_the_voice_key_do_not_zero_the_pitch() {
+        for text in
+            ["voice = robot\nsemitones = 3\n", "semitones=3\n  voice\t=robot\n", "\u{feff}voice =robot\nsemitones=3\n"]
+        {
+            let s = Settings::parse(text);
+            assert_eq!((s.voice.as_str(), s.semitones), ("robot", 3.0), "{text:?}");
+        }
     }
 
     #[test]
