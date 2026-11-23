@@ -555,7 +555,7 @@ mod tests {
     #[ignore = "benchmark"]
     fn gated_cost() {
         crate::dsp::flush_denormals();
-        let mut noise = goby_dsp::fx::Noise::default();
+        let mut noise = crate::fx::Noise::default();
         let mut input = voiced(1.0);
         input.extend((0..SR * 9).map(|_| noise.next() * 0.0003));
         let mut worst = (0.0f64, "");
