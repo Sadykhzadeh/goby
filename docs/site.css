@@ -47,6 +47,7 @@ nav.top {
 nav.top .mark { display: flex; align-items: center; gap: 9px; text-decoration: none; font: 700 19px var(--display); }
 nav.top a.link { text-decoration: none; color: var(--muted); transition: color .15s; padding: 1px 2px; }
 nav.top a.link:hover { color: var(--ink); }
+nav.top a[hreflang] { min-width: 24px; text-align: center; }
 
 .hero { min-height: calc(100svh - 70px); display: grid; grid-template-rows: auto 1fr auto; padding-top: 7vh; }
 h1 {
@@ -146,6 +147,11 @@ footer .credit:hover { color: var(--ink); text-decoration: underline; text-under
   .rotate { position: static; margin: 0 20px; }
   nav.top { gap: 14px; }
   nav.top a.link:nth-of-type(4) { display: none; }
+}
+/* On a phone the pill has to fit the screen: GitHub is in the footer too. */
+@media (max-width: 480px) {
+  nav.top { gap: 10px; padding-inline: 12px; }
+  nav.top a.link:nth-of-type(5) { display: none; }
 }
 
 /* The window: the app's own UI on a canvas (window.js), or its picture until that loads.
