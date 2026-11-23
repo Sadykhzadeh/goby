@@ -589,7 +589,7 @@ mod tests {
         let wav = std::fs::read(from).unwrap();
         let at = wav.windows(4).position(|w| w == b"data").expect("no data chunk") + 8;
         let input: Vec<f32> =
-            wav[at..].chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.0).collect();
+            wav[at..].as_chunks::<2>().0.iter().map(|s| i16::from_le_bytes(*s) as f32 / 32768.0).collect();
         std::fs::create_dir_all(&to).unwrap();
         for def in ALL {
             let mut out = input.clone();

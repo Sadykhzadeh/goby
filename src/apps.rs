@@ -216,10 +216,10 @@ pub fn icon_pixels(path: &str, size: i32) -> Option<Vec<u8>> {
             0
         };
         // Old icons carry no alpha at all and use a separate mask for transparency.
-        if rows > 0 && pixels.chunks_exact(4).all(|p| p[3] == 0) {
+        if rows > 0 && pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
             let mut mask = vec![0u8; (size * size * 4) as usize];
             GetDIBits(dc, info.hbmMask, 0, size as u32, Some(mask.as_mut_ptr() as _), &mut header, DIB_RGB_COLORS);
-            for (p, m) in pixels.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
+            for (p, m) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(mask.as_chunks::<4>().0) {
                 p[3] = if m[0] == 0 { 255 } else { 0 };
             }
         }
@@ -230,7 +230,7 @@ pub fn icon_pixels(path: &str, size: i32) -> Option<Vec<u8>> {
         if rows == 0 {
             return None;
         }
-        for p in pixels.chunks_exact_mut(4) {
+        for p in pixels.as_chunks_mut::<4>().0 {
             let a = p[3] as u32;
             for c in &mut p[..3] {
                 *c = (*c as u32 * a / 255) as u8;

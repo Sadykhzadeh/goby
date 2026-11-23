@@ -56,10 +56,9 @@ jobs:
           node site/check.mjs
 
       # Checking for the Windows target needs no linker, so the app's code is read
-      # here although it cannot be built. Warnings fail the step, except the four
-      # chunks_exact ones src/apps.rs has today; drop the -A once those are gone.
+      # here although it cannot be built. Warnings fail the step.
       - name: Clippy, as for Windows
-        run: cargo clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings -A clippy::chunks_exact_to_as_chunks
+        run: cargo clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 
       # The command site/dsp-wasm/src/lib.rs gives for it; the crate is a workspace of its own.
       - name: Build the site's wasm
