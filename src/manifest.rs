@@ -20,8 +20,17 @@ pub struct Manifest {
     pub urls: Vec<String>,
 }
 
+/// A number as the release is written: digits only, and no leading zero before another digit.
+/// `whole` also takes a `+` and zeros in front, which a manifest never carries.
+fn plain(s: &str) -> Option<u64> {
+    if s.len() > 1 && s.starts_with('0') {
+        return None;
+    }
+    whole(s).filter(|_| !s.starts_with('+'))
+}
+
 pub fn parse_version(s: &str) -> Option<Version> {
-    let mut parts = s.trim().split('.').map(|p| whole(p).and_then(|n| u32::try_from(n).ok()));
+    let mut parts = s.trim().split('.').map(|p| plain(p).and_then(|n| u32::try_from(n).ok()));
     let v = (parts.next()??, parts.next()??, parts.next()??);
     parts.next().is_none().then_some(v)
 }
@@ -68,7 +77,7 @@ pub fn parse(text: &str) -> Option<Manifest> {
         let (key, value) = line.split_once(' ')?;
         match key {
             "version" if version.is_none() => version = Some(parse_version(value)?),
-            "size" if size.is_none() => size = Some(whole(value).filter(|s| (1..=MAX_EXE).contains(s))?),
+            "size" if size.is_none() => size = Some(plain(value).filter(|s| (1..=MAX_EXE).contains(s))?),
             "sha256" if sha256.is_none() => sha256 = Some(hex32(value)?),
             "url" if https(value) => urls.push(value.to_string()),
             _ => return None,
@@ -235,11 +244,24 @@ mod tests {
         assert!(newest(Vec::new(), now).is_none());
     }
 
+    /// The release writes the version from Cargo.toml and the size from the file's length, both
+    /// plain decimal: a number written any other way did not come from it.
     #[test]
-    #[ignore = "the format is strict, but the number reader takes a '+' and leading zeros; the owner decides"]
     fn a_plus_sign_or_leading_zeros_are_refused_as_the_format_is_strict() {
-        assert!(parse(&with("version 1.2.3", "version +1.2.3")).is_none());
-        assert!(parse(&with("version 1.2.3", "version 01.2.3")).is_none());
-        assert!(parse(&with("size 1000", "size +1000")).is_none());
+        let version = |v: &str| parse(&with("version 1.2.3", &format!("version {v}"))).map(|m| m.version);
+        assert_eq!(version("0.0.0"), Some((0, 0, 0)), "a lone zero is a number");
+        assert_eq!(version("10.20.30"), Some((10, 20, 30)));
+        for bad in ["+1.2.3", "1.+2.3", "1.2.+3", "01.2.3", "1.02.3", "1.2.03", "007.0.0", "1.2.00", "0.0.00"] {
+            assert_eq!(version(bad), None, "{bad:?} was accepted");
+        }
+        let size = |n: &str| parse(&with("size 1000", &format!("size {n}"))).map(|m| m.size);
+        assert_eq!(size("1000"), Some(1000));
+        for bad in ["+1000", "01000", "00", "007"] {
+            assert_eq!(size(bad), None, "size {bad:?} was accepted");
+        }
+        assert_eq!(parse_version(" 1.2.3 "), Some((1, 2, 3)), "the surrounding blanks are still trimmed");
+        assert_eq!(parse_version("+1.2.3"), None);
+        assert_eq!(parse_version("007"), None);
+        assert_eq!(parse_version("0.5.0"), Some((0, 5, 0)), "what Cargo.toml says today");
     }
 }
