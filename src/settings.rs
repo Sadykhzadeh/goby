@@ -421,10 +421,15 @@ impl Settings {
         )
     }
 
+    /// The file as it is on disk, which need not be UTF-8: a byte that is not costs its own
+    /// line a character, not the whole file.
+    pub fn parse_bytes(bytes: &[u8]) -> Settings {
+        Settings::parse(&String::from_utf8_lossy(bytes))
+    }
+
     #[cfg(windows)]
     pub fn load() -> Settings {
-        let text = path().and_then(|p| files::read(&p)).and_then(|b| String::from_utf8(b).ok());
-        text.map(|t| Settings::parse(&t)).unwrap_or_default()
+        path().and_then(|p| files::read(&p)).map_or_else(Settings::default, |b| Settings::parse_bytes(&b))
     }
 
     #[cfg(windows)]
@@ -602,6 +607,22 @@ mod tests {
         assert_eq!((s.voice.as_str(), s.semitones), ("demon", 3.0));
         let s = Settings::parse("\u{feff}voice=demon\nsemitones=3\n");
         assert_eq!(s.semitones, 3.0, "a marked voice= line still says the file is a new one");
+    }
+
+    /// Notepad on an older Windows 10 saves in the system's code page unless told otherwise, and
+    /// a name typed in Cyrillic then is not UTF-8. The settings next to it are still good.
+    #[test]
+    fn a_file_in_a_legacy_code_page_keeps_every_setting_its_text_does_not_touch() {
+        let mut file = b"input=Mic\nvoice=demon\nsemitones=3\nrouted=discord.exe,".to_vec();
+        file.extend_from_slice(&[0xc4, 0xe8, 0xf1, 0xea, 0xee, 0xf0, 0xe4]);
+        file.extend_from_slice(b".exe\nvolume=1.5\nlang=ru\n");
+        let s = Settings::parse_bytes(&file);
+        assert_eq!((s.input.as_str(), s.voice.as_str(), s.semitones), ("Mic", "demon", 3.0));
+        assert_eq!((s.volume, s.lang.as_str()), (1.5, "ru"));
+        assert_eq!(s.routed.len(), 2);
+        assert_eq!(s.routed[0], "discord.exe");
+        assert_eq!(Settings::parse_bytes(b"voice=demon\n").voice, "demon");
+        assert_eq!(Settings::parse_bytes(&[0xff, 0xfe, 0xfd]), Settings::default(), "nothing but junk is the defaults");
     }
 
     #[test]
