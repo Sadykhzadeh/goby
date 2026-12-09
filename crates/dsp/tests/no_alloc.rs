@@ -59,3 +59,26 @@ fn voices_do_not_allocate_per_block() {
         assert_eq!(made, 0, "{name} allocated {made} times in 50 blocks");
     }
 }
+
+/// Switching voices happens in the audio thread too: the next recipe's filters are built and
+/// the old one's tails cleared at the bottom of a fade, and none of it may allocate. Every
+/// voice is stepped through in both directions with a changing tone, so each recipe is both
+/// switched into and out of.
+#[test]
+fn switching_voices_and_tones_does_not_allocate() {
+    let mut noise = Noise::default();
+    let mut block = vec![0.0f32; BLOCK];
+    let mut voice = goby_dsp::dsp::Voice::new(SR);
+    let order: Vec<usize> = (0..voices::CASES.len()).chain((0..voices::CASES.len()).rev()).collect();
+    let before = allocations();
+    for (n, &k) in order.iter().enumerate() {
+        let (name, recipe, _) = &voices::CASES[k];
+        voice.set(recipe, (n % 25) as f32 - 12.0, 1.0);
+        for _ in 0..12 {
+            block.iter_mut().for_each(|s| *s = 0.3 * noise.next());
+            voice.process(&mut block);
+        }
+        let made = allocations() - before;
+        assert_eq!(made, 0, "{name} allocated {made} times while it was switched in");
+    }
+}
