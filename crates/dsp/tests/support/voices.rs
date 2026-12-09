@@ -524,7 +524,7 @@ pub const CASES: &[(&str, Recipe, u64)] = &[
         Recipe { pitch: -10.0, formant: 0.8, reverb_size: 0.9, reverb_damp: 0.7, reverb_mix: 0.3, ..Recipe::DRY },
         0x51b64d60016ecfdc,
     ),
-    ("autotune", Recipe { tune: 3, ..Recipe::DRY }, 0x7cfdf83209a90300),
+    ("autotune", Recipe { tune: 3, ..Recipe::DRY }, 0xe31b52053b426049),
     (
         "chord_choir",
         Recipe {
@@ -536,7 +536,7 @@ pub const CASES: &[(&str, Recipe, u64)] = &[
             reverb_mix: 0.25,
             ..Recipe::DRY
         },
-        0x6a4b893a1f9bd476,
+        0xea04e83e08ba5c05,
     ),
-    ("talkbox", Recipe { tune: 1, vocoder_hz: 110.0, ..Recipe::DRY }, 0xc60abda0d7acd4e9),
+    ("talkbox", Recipe { tune: 1, vocoder_hz: 110.0, ..Recipe::DRY }, 0xe7fea482f0ec7066),
 ];

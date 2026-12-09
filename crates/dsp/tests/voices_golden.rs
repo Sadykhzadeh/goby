@@ -85,15 +85,15 @@ fn every_voice_is_finite_within_full_scale_and_repeatable() {
     }
 }
 
-/// Voices that snap their pitch to a scale take a new bend at the start of each block, so
-/// their output depends on the block size. That is a known gap; they are left out here
-/// until the bend is taken on a fixed sample grid.
+/// The driver hands over packets of whatever size it likes. Voices that snap their pitch to a
+/// scale take a new bend once in a fixed number of samples, not once a block, so the output is
+/// the same however the stream is cut up.
 #[test]
-fn every_untuned_voice_is_independent_of_the_block_size() {
-    let x = input(1);
-    for (name, recipe, _) in CASES.iter().filter(|(_, r, _)| r.tune == 0) {
+fn every_voice_is_independent_of_the_block_size() {
+    let x = input(2);
+    for (name, recipe, _) in CASES {
         let whole = fnv1a(&render(recipe, &x, BLOCK));
-        for block in [64, 1024] {
+        for block in [64, 128, 1000, 1024] {
             assert_eq!(fnv1a(&render(recipe, &x, block)), whole, "{name} changes with blocks of {block}");
         }
     }

@@ -389,6 +389,9 @@ const FADE: u32 = 240;
 /// Where the passthrough's soft limit starts: a sample below it leaves unchanged.
 const PASSTHROUGH_KNEE: f32 = 0.99;
 
+/// A tuned voice takes a new bend every this many samples, wherever the driver cuts the stream.
+const BEND_EVERY: u32 = 480;
+
 /// Runs one recipe. Every stage is allocated up front, so switching voices in the audio
 /// thread never allocates; stages a recipe does not use cost nothing.
 pub struct Voice {
@@ -410,6 +413,8 @@ pub struct Voice {
     former: FormantShifter,
     /// How far `tune` last moved the pitch to reach a note; held while nobody speaks.
     bend: f32,
+    /// Samples since `bend` was last taken, 0..BEND_EVERY.
+    since_bend: u32,
     vibrato: Lfo,
     wobble: Wander,
     ring: Lfo,
@@ -448,6 +453,7 @@ impl Voice {
             shifters: std::array::from_fn(|_| PitchShifter::new(sample_rate)),
             former: FormantShifter::new(sample_rate),
             bend: 1.0,
+            since_bend: 0,
             vibrato: Lfo::default(),
             wobble: Wander::default(),
             ring: Lfo::default(),
@@ -497,6 +503,7 @@ impl Voice {
             self.bass = Biquad::low_shelf(sr, 180.0, new.bass_db);
         }
         self.bend = 1.0;
+        self.since_bend = 0;
         // Tails of the previous voice would ring on into the new one.
         self.vocoder.clear();
         self.comb.clear();
@@ -561,7 +568,11 @@ impl Voice {
                 self.tone = self.next_tone;
             }
             // Up to the bottom of the dip, so the switch lands on a sample boundary.
-            let end = if changing { block.len().min(start + self.level as usize) } else { block.len() };
+            let mut end = if changing { block.len().min(start + self.level as usize) } else { block.len() };
+            if self.recipe.tune > 0 {
+                // And up to where the next bend is due, so it falls on the same sample at any block size.
+                end = end.min(start + (BEND_EVERY - self.since_bend) as usize);
+            }
             let part = &mut block[start..end];
             self.run(part);
             if changing || self.level < FADE {
@@ -593,7 +604,11 @@ impl Voice {
         let modulated = r.vibrato_cents > 0.0 || r.wobble_cents > 0.0;
         let formed = self.formed();
         let timbre = if r.formant > 0.0 { r.formant } else { 1.0 };
-        let bend = if r.tune > 0 { self.bend(ratio(r.pitch + self.tone), r.tune) } else { 1.0 };
+        let bend = match (r.tune, self.since_bend) {
+            (0, _) => 1.0,
+            (scale, 0) => self.bend(ratio(r.pitch + self.tone), scale),
+            _ => self.bend,
+        };
         let own = ratio(r.pitch + self.tone) * bend;
         self.shifters[0].set_ratio(own);
         self.former.set(own, timbre);
@@ -701,6 +716,9 @@ impl Voice {
             self.gain_now += (self.volume - self.gain_now) * self.gain_ramp;
             // Soft limit so a loud scream never clips hard in voice chat.
             *s = (x * r.gain * self.gain_now).tanh();
+        }
+        if r.tune > 0 {
+            self.since_bend = (self.since_bend + block.len() as u32) % BEND_EVERY;
         }
     }
 }
