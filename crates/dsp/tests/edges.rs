@@ -97,9 +97,11 @@ fn a_nan_or_infinity_from_the_driver_never_reaches_the_output() {
     }
 }
 
+/// The devices hand out 44.1, 48 and 96 kHz; the website's window runs the same voices at
+/// whatever rate the browser's audio context has, from 8 kHz up.
 #[test]
 fn every_voice_is_finite_and_bounded_at_the_device_rates() {
-    for rate in [44_100u32, 48_000, 96_000] {
+    for rate in [8_000u32, 22_050, 44_100, 48_000, 96_000] {
         let input = voiced(rate, 1.0);
         for (name, recipe, _) in CASES {
             let out = run(recipe, rate, &input, 480);
