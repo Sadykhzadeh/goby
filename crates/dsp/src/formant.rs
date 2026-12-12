@@ -125,26 +125,39 @@ impl PitchTracker {
         }
         let newest = &s[longest..];
         let mut running = 0.0f32;
-        self.diff[0] = 1.0;
-        for (lag, slot) in self.diff.iter_mut().enumerate().take(longest + 1).skip(1) {
+        // Each lag's measure joins the average the next one is divided by, so they are taken in
+        // order; and only as far as the answer needs, which for a voice is not the longest lag.
+        let mut measure = |lag: usize, diff: &mut [f32]| {
             let from = longest - lag;
             let earlier = energy[from + n] - energy[from];
             let d = ((own + earlier) as f32 - 2.0 * dot(newest, &s[from..from + n])).max(0.0);
             running += d;
-            *slot = d * lag as f32 / running.max(1e-12);
-        }
-        self.diff[longest + 1] = 1.0;
-
-        let diff = &self.diff;
-        let mut lag = (self.min_lag..=longest).find(|&l| diff[l] < 0.15);
-        if let Some(l) = lag.as_mut() {
-            while *l < longest && diff[*l + 1] < diff[*l] {
-                *l += 1;
+            diff[lag] = d * lag as f32 / running.max(1e-12);
+        };
+        let diff = &mut self.diff;
+        diff[0] = 1.0;
+        diff[longest + 1] = 1.0;
+        let mut first = None;
+        for lag in 1..=longest {
+            measure(lag, diff);
+            if lag >= self.min_lag && diff[lag] < 0.15 {
+                first = Some(lag);
+                break;
             }
         }
-        let lag = lag.unwrap_or_else(|| {
-            (self.min_lag..=longest).fold(self.min_lag, |best, l| if diff[l] < diff[best] { l } else { best })
-        });
+        let lag = match first {
+            Some(mut l) => {
+                while l < longest {
+                    measure(l + 1, diff);
+                    if diff[l + 1] >= diff[l] {
+                        break;
+                    }
+                    l += 1;
+                }
+                l
+            }
+            None => (self.min_lag..=longest).fold(self.min_lag, |best, l| if diff[l] < diff[best] { l } else { best }),
+        };
         self.voiced = diff[lag] < 0.4;
         if !self.voiced {
             return;
