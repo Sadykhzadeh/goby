@@ -145,6 +145,9 @@ footer .credit:hover { color: var(--ink); text-decoration: underline; text-under
   .get { justify-items: start; }
   .voice { position: static; margin: 0 20px; }
   .rotate { position: static; margin: 0 20px; }
+  /* The two controls take their own rows above the wave; in the stage's box they sat on it. */
+  .stage { height: auto; display: flex; flex-direction: column; align-items: flex-start; }
+  .stage svg { position: static; display: block; height: clamp(170px, 30vh, 300px); order: 1; }
   nav.top { gap: 14px; }
   nav.top a.link:nth-of-type(4) { display: none; }
 }
