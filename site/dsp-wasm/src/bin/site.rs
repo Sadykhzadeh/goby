@@ -28,7 +28,7 @@ mod voices;
 const PAGES: [(&str, &str); 2] = [("en", "index.html"), ("ru", "ru/index.html")];
 
 /// The size of the Windows release, in KB, as the README and both pages give it.
-const SIZE_KB: &str = "374";
+const SIZE_KB: &str = "385";
 
 /// The hero eases between the voices' waveforms: [[name, [points]], ...], 60 points each, in
 /// hundredths (the page divides by 100 again, so -0.44 is written -44).

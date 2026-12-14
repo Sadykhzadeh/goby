@@ -262,6 +262,6 @@ mod tests {
         assert_eq!(parse_version(" 1.2.3 "), Some((1, 2, 3)), "the surrounding blanks are still trimmed");
         assert_eq!(parse_version("+1.2.3"), None);
         assert_eq!(parse_version("007"), None);
-        assert_eq!(parse_version("0.5.0"), Some((0, 5, 0)), "what Cargo.toml says today");
+        assert_eq!(parse_version("0.6.0"), Some((0, 6, 0)), "what Cargo.toml says today");
     }
 }

@@ -13,9 +13,9 @@ those programs.
 For scripts and package managers:
 
 ```
-goby-0.5.0-windows-x64.exe --install [--desktop] [--run]  # silent install, optional desktop shortcut and start
+goby-0.6.0-windows-x64.exe --install [--desktop] [--run]  # silent install, optional desktop shortcut and start
 goby.exe --uninstall --quiet                              # silent uninstall
-goby-0.5.0-windows-x64.exe --portable                     # run without installing or asking
+goby-0.6.0-windows-x64.exe --portable                     # run without installing or asking
 goby.exe --tray                                           # start into the tray, no window (installed or --portable)
 ```
 
