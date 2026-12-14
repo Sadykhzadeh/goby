@@ -135,6 +135,11 @@ impl<H: Host> App<H> {
 
     fn press(&mut self, double: bool) -> Option<Popup> {
         let hit = self.hit_at(self.mouse);
+        self.activate(hit, double)
+    }
+
+    /// Presses `hit`, from a click under the pointer or from the keyboard's focus.
+    fn activate(&mut self, hit: Hit, double: bool) -> Option<Popup> {
         match hit {
             Hit::Tile(i) => self.choose(Fav::Voice(i), false),
             Hit::Preset(p) => self.choose(Fav::Preset(p), false),
@@ -411,28 +416,38 @@ impl<H: Host> App<H> {
         true
     }
 
-    /// Arrow keys walk the gallery like a native grid view.
-    pub fn key(&mut self, key: Key) -> bool {
+    /// Arrow keys walk the gallery like a native grid view. Enter and Space press the control
+    /// the keyboard is on; a menu that press opens comes back to be shown.
+    pub fn key(&mut self, key: Key) -> KeyAction {
         if matches!(key, Key::Tab | Key::BackTab) {
             self.move_focus(key == Key::BackTab);
-            return true;
+            return KeyAction::Handled;
+        }
+        if matches!(key, Key::Enter | Key::Space) && self.keyboard {
+            return match self.focus {
+                Hit::None | Hit::Gallery | Hit::Slider(_) => KeyAction::Ignored,
+                hit => match self.activate(hit, false) {
+                    Some(menu) => KeyAction::Menu(menu),
+                    None => KeyAction::Handled,
+                },
+            };
         }
         if self.page != Page::Voices {
             // Esc and Backspace go back, as in Windows Settings.
             if matches!(key, Key::Escape | Key::Back) {
                 self.go(Page::Voices);
-                return true;
+                return KeyAction::Handled;
             }
-            return false;
+            return KeyAction::Ignored;
         }
         // The chosen voice's star, as its tile's star button or a right click gives it.
         if key == Key::Star {
             self.toggle_favorite(self.voice);
-            return true;
+            return KeyAction::Handled;
         }
         let list = self.filtered();
         if list.is_empty() {
-            return false;
+            return KeyAction::Ignored;
         }
         let pos = list.iter().position(|f| self.is_chosen(*f)).unwrap_or(0);
         let next = match key {
@@ -442,7 +457,7 @@ impl<H: Host> App<H> {
             Key::Down => (pos + self.lay.cols).min(list.len() - 1),
             Key::Home => 0,
             Key::End => list.len() - 1,
-            _ => return false,
+            _ => return KeyAction::Ignored,
         };
         self.choose(list[next], false);
         // Keep the selection in view.
@@ -453,7 +468,7 @@ impl<H: Host> App<H> {
         } else if row + TILE_H > a.target + self.lay.gallery.h() {
             a.target = (row + TILE_H - self.lay.gallery.h()).min(self.gallery_max);
         }
-        true
+        KeyAction::Handled
     }
 
     pub fn hotkey(&mut self, action: Hotkey) {

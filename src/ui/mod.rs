@@ -205,6 +205,13 @@ pub struct Popup {
     pub at: (f32, f32),
 }
 
+/// What a key press did: nothing, something, or a press that opens a menu the window must show.
+pub enum KeyAction {
+    Ignored,
+    Handled,
+    Menu(Popup),
+}
+
 struct Drag {
     hit: Hit,
     /// For scrollbars: pointer y and scroll offset when the drag started.

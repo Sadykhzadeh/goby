@@ -19,7 +19,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, PCSTR, PCWSTR, PWSTR, Result, w};
 
-use super::{App, HEIGHT, MIN_H, MIN_W, Popup, WIDTH};
+use super::{App, HEIGHT, KeyAction, MIN_H, MIN_W, Popup, WIDTH};
 use crate::draw::Color;
 use crate::gfx::Gfx;
 use crate::host::{Host, Hotkey, Key};
@@ -337,6 +337,8 @@ fn key_of(vk: u16, shift: bool) -> Option<Key> {
         VK_S => Key::Star,
         VK_TAB if shift => Key::BackTab,
         VK_TAB => Key::Tab,
+        VK_RETURN => Key::Enter,
+        VK_SPACE => Key::Space,
         _ => return None,
     })
 }
@@ -414,7 +416,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 app.wheel(at, ((wp.0 >> 16) & 0xffff) as i16 as f32 / 120.0);
                 LRESULT(0)
             }
-            WM_KEYDOWN if key_of(wp.0 as u16, shift_held()).is_some_and(|k| app.key(k)) => LRESULT(0),
+            WM_KEYDOWN => match key_of(wp.0 as u16, shift_held()).map(|k| app.key(k)) {
+                Some(KeyAction::Menu(popup)) => {
+                    // As for a click: the menu runs its own loop, then its answer goes back in.
+                    let chosen = show_popup(&popup, hwnd, app.dpi);
+                    let Some(app) = app_of(hwnd) else { return LRESULT(0) };
+                    app.menu_done(popup.pick, chosen);
+                    LRESULT(0)
+                }
+                Some(KeyAction::Handled) => LRESULT(0),
+                _ => DefWindowProcW(hwnd, msg, wp, lp),
+            },
             WM_GETMINMAXINFO => {
                 let info = &mut *(lp.0 as *mut MINMAXINFO);
                 let style = WINDOW_STYLE(GetWindowLongW(hwnd, GWL_STYLE) as u32);
@@ -644,5 +656,11 @@ mod tests {
         assert_eq!(key_of(VK_TAB.0, false), Some(Key::Tab));
         assert_eq!(key_of(VK_TAB.0, true), Some(Key::BackTab));
         assert_eq!(key_of(VK_TAB.0 + 1, false), None);
+    }
+
+    #[test]
+    fn enter_and_space_press_the_focus() {
+        assert_eq!(key_of(VK_RETURN.0, false), Some(Key::Enter));
+        assert_eq!(key_of(VK_SPACE.0, false), Some(Key::Space));
     }
 }

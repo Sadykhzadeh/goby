@@ -8,7 +8,7 @@ use crate::demo::{self, DemoHost};
 use crate::draw::{Align, Canvas, Color, Font, R, glyph};
 use crate::host::{Hotkey, Key, Link, SCOPE_LEN};
 use crate::theme::Theme;
-use crate::ui::{App, Popup, Switch};
+use crate::ui::{App, KeyAction, Popup, Switch};
 
 // Named, because without a module newer toolchains leave these for the linker to find.
 #[link(wasm_import_module = "env")]
@@ -209,7 +209,7 @@ pub extern "C" fn ui_draggable(x: f32, y: f32) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn ui_key(k: u32) -> bool {
     let keys = [Key::Left, Key::Right, Key::Up, Key::Down, Key::Home, Key::End, Key::Escape, Key::Back, Key::Star];
-    keys.get(k as usize).is_some_and(|k| app().key(*k))
+    keys.get(k as usize).is_some_and(|k| !matches!(app().key(*k), KeyAction::Ignored))
 }
 
 /// Ctrl+Alt+G (0), Page Down (1), Page Up (2), when the hotkeys switch is on.

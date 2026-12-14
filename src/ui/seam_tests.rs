@@ -184,12 +184,12 @@ fn slider_readouts_read_as_they_did_with_float_formatting() {
 fn s_stars_and_unstars_the_chosen_voice_from_the_keyboard() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     let was = app.is_favorite(app.voice);
-    assert!(app.key(Key::Star));
+    assert!(matches!(app.key(Key::Star), KeyAction::Handled));
     assert_eq!(app.is_favorite(app.voice), !was);
-    assert!(app.key(Key::Star));
+    assert!(matches!(app.key(Key::Star), KeyAction::Handled));
     assert_eq!(app.is_favorite(app.voice), was);
     app.down((app.lay.nav_programs.l + 5.0, app.lay.nav_programs.t + 5.0), false);
-    assert!(!app.key(Key::Star), "the star belongs to the voices page");
+    assert!(matches!(app.key(Key::Star), KeyAction::Ignored), "the star belongs to the voices page");
 }
 
 #[test]
@@ -242,6 +242,47 @@ fn the_focus_ring_is_drawn_only_while_the_keyboard_is_in_use() {
     assert_eq!(strokes(&mut app), idle + 1, "one more stroke: the ring");
     app.down((0.0, 0.0), false);
     assert_eq!(strokes(&mut app), idle, "the mouse takes the ring away");
+}
+
+/// Tab until the focus is on `h`, which must be one of the stops.
+fn tab_to(app: &mut App<DemoHost>, h: Hit) {
+    for _ in 0..=app.stops.len() {
+        if app.focus == h {
+            return;
+        }
+        app.key(Key::Tab);
+    }
+    panic!("{h:?} is not a stop");
+}
+
+#[test]
+fn enter_presses_the_focused_control_and_space_flips_a_focused_toggle() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.draw(&Record::default());
+    assert!(matches!(app.key(Key::Enter), KeyAction::Ignored), "no focus, nothing to press");
+    tab_to(&mut app, Hit::Nav(Page::Settings));
+    assert!(matches!(app.key(Key::Enter), KeyAction::Handled));
+    assert_eq!(app.page, Page::Settings);
+    app.draw(&Record::default());
+    tab_to(&mut app, Hit::Toggle(Switch::Gate));
+    let before = app.settings.gate;
+    assert!(matches!(app.key(Key::Space), KeyAction::Handled));
+    assert_ne!(app.settings.gate, before, "Space flipped the gate");
+    app.down((0.0, 0.0), false);
+    assert!(matches!(app.key(Key::Enter), KeyAction::Ignored), "a mouse user is not pressing the focus");
+}
+
+#[test]
+fn a_device_menu_opens_from_the_keyboard_and_chooses_by_key() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);
+    app.draw(&Record::default());
+    tab_to(&mut app, Hit::Pick(Pick::Out));
+    let KeyAction::Menu(menu) = app.key(Key::Enter) else { panic!("a menu") };
+    assert_eq!(menu.checked, Some(0));
+    let speakers = menu.keys.iter().position(|k| k == "speakers").unwrap();
+    app.menu_done(menu.pick, Some(menu.keys[speakers].clone()));
+    assert_eq!(app.settings.output, "speakers");
 }
 
 #[test]
