@@ -80,6 +80,8 @@ pub enum Key {
     Escape,
     Back,
     Star,
+    Tab,
+    BackTab,
 }
 
 pub trait Host {

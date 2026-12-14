@@ -7,6 +7,7 @@ impl<H: Host> App<H> {
     /// Draws the whole window from the current state, and notes what can be clicked.
     pub fn draw(&mut self, g: &dyn Canvas) {
         self.hits.clear();
+        self.stops.clear();
         self.tracks.clear();
         self.draw_rail(g);
         let entering = self.page_in.value < 1.0;
@@ -27,6 +28,7 @@ impl<H: Host> App<H> {
         if entering {
             g.unshift();
         }
+        self.draw_focus(g);
         self.draw_rail_tip(g);
     }
 
@@ -55,6 +57,7 @@ impl<H: Host> App<H> {
                 g.circle(r.r - 14.0, r.t + 10.0, 4.0, th.accent());
             }
             self.hits.push((r, hit));
+            self.stops.push((r, hit));
         }
     }
 
@@ -183,6 +186,7 @@ impl<H: Host> App<H> {
         g.text(mon, Font::Caption, R::new(s.l + 48.0, s.t + 42.0, text_w, 18.0), Align::Start, th.text_secondary());
         self.toggle(g, s.r - 60.0, s.t + 32.0, Switch::Monitor);
         self.hits.push((s.inset(4.0), Hit::Toggle(Switch::Monitor)));
+        self.stops.push((s.inset(4.0), Hit::Toggle(Switch::Monitor)));
     }
 
     pub(super) fn draw_scope(&mut self, g: &dyn Canvas) {
@@ -237,6 +241,7 @@ impl<H: Host> App<H> {
         g.text(&line, Font::Caption, line_r, Align::Start, color);
         if unheard {
             self.hits.push((line_r, Hit::Nav(Page::Programs)));
+            self.stops.push((line_r, Hit::Nav(Page::Programs)));
         }
 
         match aside {
@@ -252,6 +257,7 @@ impl<H: Host> App<H> {
                 let label = R { l: button.l + 34.0, r: button.r - 14.0, ..button };
                 g.text(save, Font::Body, label, Align::Start, th.text());
                 self.hits.push((button, Hit::SavePreset));
+                self.stops.push((button, Hit::SavePreset));
             }
             None => {}
         }
@@ -259,7 +265,9 @@ impl<H: Host> App<H> {
         let label = tr!("scope.effect");
         g.text(label, Font::Body, R::new(r.r - 160.0, r.t + 14.0, 88.0, 24.0), Align::End, th.text());
         self.toggle(g, r.r - 60.0, r.t + 16.0, Switch::Effect);
-        self.hits.push((R::new(r.r - 170.0, r.t + 8.0, 156.0, 36.0), Hit::Toggle(Switch::Effect)));
+        let effect = R::new(r.r - 170.0, r.t + 8.0, 156.0, 36.0);
+        self.hits.push((effect, Hit::Toggle(Switch::Effect)));
+        self.stops.push((effect, Hit::Toggle(Switch::Effect)));
 
         let area = R::new(r.l + 20.0, r.t + 64.0, r.w() - 40.0, r.h() - 76.0);
         g.line(&trace(&self.raw, area), th.text_tertiary(), 1.2);
@@ -297,6 +305,7 @@ impl<H: Host> App<H> {
             if r.r > self.lay.tabs.l && r.l < self.lay.tabs.r {
                 let visible = R { l: r.l.max(self.lay.tabs.l), r: r.r.min(self.lay.tabs.r), ..r };
                 self.hits.push((visible, Hit::Tab(*cat)));
+                self.stops.push((visible, Hit::Tab(*cat)));
             }
             x += w;
         }
@@ -317,6 +326,9 @@ impl<H: Host> App<H> {
         let scroll = self.gallery_scroll.value.min(self.gallery_max);
 
         g.clip(self.lay.gallery);
+        if !list.is_empty() {
+            self.stops.push((self.lay.gallery, Hit::Gallery));
+        }
         for (n, &f) in list.iter().enumerate() {
             let (row, col) = (n / self.lay.cols, n % self.lay.cols);
             let r = R::new(
@@ -337,6 +349,9 @@ impl<H: Host> App<H> {
             g.fill(r, 4.0, if hovered { th.control_hover() } else { th.card() });
             if selected {
                 g.stroke(r, 4.0, th.accent(), 2.0);
+                if self.keyboard && self.focus == Hit::Gallery {
+                    self.focus_ring(g, r, 4.0);
+                }
             } else {
                 g.stroke(r, 4.0, th.card_stroke(), 1.0);
             }

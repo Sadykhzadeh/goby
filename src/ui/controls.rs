@@ -63,7 +63,26 @@ impl<H: Host> App<H> {
             accent,
         );
         self.tracks.push((k, track));
-        self.hits.push((R { l: track.l - 10.0, t: yc - 12.0, r: track.r + 10.0, b: yc + 12.0 }, Hit::Slider(k)));
+        let grab = R { l: track.l - 10.0, t: yc - 12.0, r: track.r + 10.0, b: yc + 12.0 };
+        self.hits.push((grab, Hit::Slider(k)));
+        self.stops.push((grab, Hit::Slider(k)));
+    }
+
+    /// The keyboard focus ring: a 2 DIP line just outside `r`, in the text colour so it shows
+    /// on both themes.
+    pub(super) fn focus_ring(&self, g: &dyn Canvas, r: R, radius: f32) {
+        g.stroke(r.inset(-3.0), radius + 3.0, self.theme.text(), 2.0);
+    }
+
+    /// Rings the control the keyboard is on, while the keyboard is in use. The gallery rings
+    /// its chosen tile itself.
+    pub(super) fn draw_focus(&self, g: &dyn Canvas) {
+        if !self.keyboard || self.focus == Hit::Gallery {
+            return;
+        }
+        if let Some((r, _)) = self.stops.iter().find(|(_, h)| *h == self.focus) {
+            self.focus_ring(g, *r, 4.0);
+        }
     }
 
     /// Thin overlay scrollbar, wider while hovered or dragged, like WinUI's.
@@ -124,9 +143,13 @@ impl<H: Host> App<H> {
     fn icon_row_card(&mut self, g: &dyn Canvas, y: &mut f32, hit: Hit, icon: Icon, title: &str, desc: &str) {
         let th = self.theme;
         let r = R::new(self.lay.pane.l, *y, self.lay.pane.w() - GUTTER, 68.0);
+        // A setup step with nothing to open neither lights up nor takes clicks.
+        let inert = matches!(icon, Icon::Step(..)) && hit == Hit::None;
+        // Kept even when scrolled out of view, so Tab can bring it back.
+        if hit != Hit::None {
+            self.stops.push((r, hit));
+        }
         if r.intersects(&self.lay.pane) {
-            // A setup step with nothing to open neither lights up nor takes clicks.
-            let inert = matches!(icon, Icon::Step(..)) && hit == Hit::None;
             self.card(g, r, 4.0, !inert && self.hover == hit && !matches!(hit, Hit::Remove(_)));
             let spot = R::new(r.l + 16.0, r.t + 22.0, 20.0, 24.0);
             match icon {

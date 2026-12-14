@@ -324,7 +324,7 @@ fn point(lp: LPARAM, dpi: f32) -> (f32, f32) {
     (x * 96.0 / dpi, y * 96.0 / dpi)
 }
 
-fn key_of(vk: u16) -> Option<Key> {
+fn key_of(vk: u16, shift: bool) -> Option<Key> {
     Some(match VIRTUAL_KEY(vk) {
         VK_LEFT => Key::Left,
         VK_RIGHT => Key::Right,
@@ -335,8 +335,15 @@ fn key_of(vk: u16) -> Option<Key> {
         VK_ESCAPE => Key::Escape,
         VK_BACK => Key::Back,
         VK_S => Key::Star,
+        VK_TAB if shift => Key::BackTab,
+        VK_TAB => Key::Tab,
         _ => return None,
     })
+}
+
+/// Whether a Shift key is held down right now.
+fn shift_held() -> bool {
+    unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 }
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -407,7 +414,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 app.wheel(at, ((wp.0 >> 16) & 0xffff) as i16 as f32 / 120.0);
                 LRESULT(0)
             }
-            WM_KEYDOWN if key_of(wp.0 as u16).is_some_and(|k| app.key(k)) => LRESULT(0),
+            WM_KEYDOWN if key_of(wp.0 as u16, shift_held()).is_some_and(|k| app.key(k)) => LRESULT(0),
             WM_GETMINMAXINFO => {
                 let info = &mut *(lp.0 as *mut MINMAXINFO);
                 let style = WINDOW_STYLE(GetWindowLongW(hwnd, GWL_STYLE) as u32);
@@ -626,4 +633,16 @@ pub fn run(hidden: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_moves_forward_and_shift_tab_back() {
+        assert_eq!(key_of(VK_TAB.0, false), Some(Key::Tab));
+        assert_eq!(key_of(VK_TAB.0, true), Some(Key::BackTab));
+        assert_eq!(key_of(VK_TAB.0 + 1, false), None);
+    }
 }

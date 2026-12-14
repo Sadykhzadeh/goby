@@ -137,6 +137,8 @@ enum Hit {
     CableSite,
     /// The Downloads folder, where the cable's archive lands.
     Downloads,
+    /// The voice gallery as one keyboard stop; its arrows move within it. Never pointed at.
+    Gallery,
 }
 
 impl Knob {
@@ -283,6 +285,13 @@ pub struct App<H: Host> {
     hover: Hit,
     drag: Option<Drag>,
     hits: Vec<(R, Hit)>,
+    /// What Tab moves through, in drawing order, with where each one is (not clipped to its
+    /// pane, so a row scrolled out of view still has a place to scroll back to).
+    stops: Vec<(R, Hit)>,
+    /// The control the keyboard is on, and whether the keyboard is in use: the focus ring is
+    /// drawn only then, so a mouse user never sees it.
+    focus: Hit,
+    keyboard: bool,
     tracks: Vec<(Knob, R)>,
     gallery_scroll: Anim,
     settings_scroll: Anim,
@@ -372,6 +381,9 @@ impl<H: Host> App<H> {
             hover: Hit::None,
             drag: None,
             hits: Vec::new(),
+            stops: Vec::new(),
+            focus: Hit::None,
+            keyboard: false,
             tracks: Vec::new(),
             gallery_scroll: Anim::default(),
             settings_scroll: Anim::default(),

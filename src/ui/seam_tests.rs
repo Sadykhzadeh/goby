@@ -1,16 +1,18 @@
 //! The window driven through its seams: the sample host in, a canvas that records what is
 //! drawn out.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use super::*;
 use crate::demo::{self, DemoHost};
 use crate::draw::Color;
 
-/// Keeps the text drawn and where; measures every character as 7 DIPs wide.
+/// Keeps the text drawn and where, and counts the strokes; measures every character as 7 DIPs
+/// wide.
 #[derive(Default)]
 struct Record {
     texts: RefCell<Vec<(String, R)>>,
+    strokes: Cell<u32>,
 }
 
 impl Canvas for Record {
@@ -18,7 +20,9 @@ impl Canvas for Record {
         96.0
     }
     fn fill(&self, _: R, _: f32, _: Color) {}
-    fn stroke(&self, _: R, _: f32, _: Color, _: f32) {}
+    fn stroke(&self, _: R, _: f32, _: Color, _: f32) {
+        self.strokes.set(self.strokes.get() + 1);
+    }
     fn circle(&self, _: f32, _: f32, _: f32, _: Color) {}
     fn line(&self, _: &[(f32, f32)], _: Color, _: f32) {}
     fn text(&self, s: &str, _: Font, r: R, _: Align, _: Color) {
@@ -186,6 +190,58 @@ fn s_stars_and_unstars_the_chosen_voice_from_the_keyboard() {
     assert_eq!(app.is_favorite(app.voice), was);
     app.down((app.lay.nav_programs.l + 5.0, app.lay.nav_programs.t + 5.0), false);
     assert!(!app.key(Key::Star), "the star belongs to the voices page");
+}
+
+#[test]
+fn tab_visits_each_stop_once_in_drawing_order_and_wraps_both_ways() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    let stops: Vec<Hit> = app.stops.iter().map(|(_, h)| *h).collect();
+    assert_eq!(&stops[..3], &[Hit::Nav(Page::Voices), Hit::Nav(Page::Programs), Hit::Nav(Page::Settings)]);
+    assert!(stops.iter().enumerate().all(|(i, h)| !stops[..i].contains(h)), "a stop listed twice");
+    let mut seen = Vec::new();
+    for _ in 0..stops.len() {
+        app.key(Key::Tab);
+        seen.push(app.focus);
+    }
+    assert_eq!(seen, stops);
+    app.key(Key::Tab);
+    assert_eq!(app.focus, stops[0], "forward wraps round to the first");
+    app.key(Key::BackTab);
+    assert_eq!(app.focus, stops[stops.len() - 1], "back from the first wraps to the last");
+}
+
+#[test]
+fn tab_brings_a_settings_row_scrolled_out_of_view_into_the_pane() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.still = true;
+    app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);
+    app.draw(&Record::default());
+    for _ in 0..app.stops.len() {
+        if app.focus == Hit::About {
+            break;
+        }
+        app.key(Key::Tab);
+    }
+    assert_eq!(app.focus, Hit::About, "the last row is reached by Tab");
+    app.tick();
+    app.draw(&Record::default());
+    let about = hit(&app, Hit::About);
+    assert!(about.t >= app.lay.pane.t && about.b <= app.lay.pane.b, "{about:?} is outside {:?}", app.lay.pane);
+}
+
+#[test]
+fn the_focus_ring_is_drawn_only_while_the_keyboard_is_in_use() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    let strokes = |app: &mut App<DemoHost>| {
+        let g = Record::default();
+        app.draw(&g);
+        g.strokes.get()
+    };
+    let idle = strokes(&mut app);
+    app.key(Key::Tab);
+    assert_eq!(strokes(&mut app), idle + 1, "one more stroke: the ring");
+    app.down((0.0, 0.0), false);
+    assert_eq!(strokes(&mut app), idle, "the mouse takes the ring away");
 }
 
 #[test]

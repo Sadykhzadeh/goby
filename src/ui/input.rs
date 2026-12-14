@@ -124,6 +124,7 @@ impl<H: Host> App<H> {
     /// answer goes to `menu_done`.
     pub fn down(&mut self, p: (f32, f32), double: bool) -> Option<Popup> {
         self.mouse = p;
+        self.pointer_used();
         let popup = self.press(double);
         if popup.is_none() {
             self.hover = self.hit_at(self.mouse);
@@ -192,7 +193,7 @@ impl<H: Host> App<H> {
                 self.cable_opened = true;
                 self.host.open(Link::Cable);
             }
-            Hit::None => {}
+            Hit::None | Hit::Gallery => {}
         }
         None
     }
@@ -280,8 +281,51 @@ impl<H: Host> App<H> {
         self.dirty = true;
     }
 
+    /// The mouse is in use: the focus ring goes until the keyboard is used again.
+    fn pointer_used(&mut self) {
+        if self.keyboard {
+            self.keyboard = false;
+            self.dirty = true;
+        }
+    }
+
+    /// Tab and Shift+Tab: the focus moves to the next or previous stop, wrapping round, and
+    /// the keyboard is in use from now on.
+    fn move_focus(&mut self, back: bool) {
+        let list: Vec<Hit> = self.stops.iter().map(|(_, h)| *h).collect();
+        let Some(next) = step_in(&list, Some(self.focus), if back { -1 } else { 1 }) else { return };
+        self.focus = next;
+        self.keyboard = true;
+        self.dirty = true;
+        // The rail is beside the pages, never scrolled; the rows of a page may be.
+        let at = self.stops.iter().find(|(_, h)| *h == next).map(|(r, _)| *r);
+        if let (Some(r), false) = (at, matches!(next, Hit::Nav(_))) {
+            self.reveal(r);
+        }
+    }
+
+    /// Scrolls the settings or programs page until the row at `r` is inside its pane.
+    fn reveal(&mut self, r: R) {
+        if self.page == Page::Voices {
+            return;
+        }
+        let pane = self.lay.pane;
+        let by = if r.t < pane.t {
+            r.t - pane.t
+        } else if r.b > pane.b {
+            r.b - pane.b
+        } else {
+            return;
+        };
+        let a = &mut self.settings_scroll;
+        a.target = clamp(a.target + by, 0.0, self.settings_max);
+    }
+
     /// The pointer moved to `p`.
     pub fn moved(&mut self, p: (f32, f32)) {
+        if p != self.mouse {
+            self.pointer_used();
+        }
         self.mouse = p;
         match self.drag.as_ref().map(|d| (d.hit, d.from)) {
             Some((Hit::Slider(k), _)) => self.slider_from_x(k, self.mouse.0),
@@ -369,6 +413,10 @@ impl<H: Host> App<H> {
 
     /// Arrow keys walk the gallery like a native grid view.
     pub fn key(&mut self, key: Key) -> bool {
+        if matches!(key, Key::Tab | Key::BackTab) {
+            self.move_focus(key == Key::BackTab);
+            return true;
+        }
         if self.page != Page::Voices {
             // Esc and Backspace go back, as in Windows Settings.
             if matches!(key, Key::Escape | Key::Back) {
