@@ -722,12 +722,6 @@ impl Roger {
     }
 }
 
-/// Soft saturation; `drive` 1 is gentle, 10 is fuzz.
-#[inline]
-pub fn saturate(x: f32, drive: f32) -> f32 {
-    (x * drive).tanh() / drive.tanh().max(1e-3)
-}
-
 /// Converts semitones (plus cents) to a playback ratio.
 #[inline]
 pub fn ratio(semitones: f32) -> f32 {

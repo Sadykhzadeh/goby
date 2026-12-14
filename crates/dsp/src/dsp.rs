@@ -6,7 +6,7 @@ use std::f32::consts::PI;
 use crate::formant::FormantShifter;
 use crate::fx::{
     Biquad, Compressor, Crusher, Delay, Dropout, Echo, Envelope, Lfo, Modulated, Noise, Reverb, Roger, Shape, Vocoder,
-    Wander, ratio, saturate,
+    Wander, ratio,
 };
 use crate::mic::limit_at;
 
@@ -409,6 +409,8 @@ pub struct Voice {
     /// turned while sound plays moves the level without a jump in the waveform.
     gain_now: f32,
     gain_ramp: f32,
+    /// `tanh` of the recipe's drive, floored, which the saturator divides by on every sample.
+    drive_norm: f32,
     shifters: [PitchShifter; 3],
     former: FormantShifter,
     /// How far `tune` last moved the pitch to reach a note; held while nobody speaks.
@@ -450,6 +452,7 @@ impl Voice {
             volume: 1.0,
             gain_now: 1.0,
             gain_ramp: 1.0 - (-1.0 / (0.01 * sr)).exp(),
+            drive_norm: 1e-3,
             shifters: std::array::from_fn(|_| PitchShifter::new(sample_rate)),
             former: FormantShifter::new(sample_rate),
             bend: 1.0,
@@ -488,6 +491,7 @@ impl Voice {
     fn switch(&mut self) {
         let new = self.next;
         self.recipe = new;
+        self.drive_norm = new.drive.tanh().max(1e-3);
         self.tone = self.next_tone;
         let sr = self.sample_rate;
         if new.highpass_hz > 0.0 {
@@ -691,7 +695,11 @@ impl Voice {
                 x = self.squash.process(x, 0.1, r.squash);
             }
             if r.drive > 0.0 {
-                x = if r.hard_clip { (x * r.drive).clamp(-0.6, 0.6) } else { saturate(x, r.drive) * 0.8 };
+                x = if r.hard_clip {
+                    (x * r.drive).clamp(-0.6, 0.6)
+                } else {
+                    (x * r.drive).tanh() / self.drive_norm * 0.8
+                };
             }
             if r.crush_bits > 0 {
                 x = self.crusher.process(x, r.crush_hz, r.crush_bits, sr);
