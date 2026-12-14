@@ -240,6 +240,24 @@ pub fn flush_denormals() {
 /// running sum would have to be added up in order, one sample at a time.
 #[inline(never)]
 pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx") {
+        // SAFETY: AVX was just checked to be available on this CPU.
+        return unsafe { dot_avx(a, b) };
+    }
+    dot_lanes(a, b)
+}
+
+/// The eight lanes of `dot`, compiled for AVX when the caller enables it: one 256-bit
+/// register holds all eight, and the adds stay in the same order, so the result is the same.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx")]
+unsafe fn dot_avx(a: &[f32], b: &[f32]) -> f32 {
+    dot_lanes(a, b)
+}
+
+#[inline(always)]
+fn dot_lanes(a: &[f32], b: &[f32]) -> f32 {
     let mut acc = [0.0f32; 8];
     let (a8, a_rest) = a.as_chunks::<8>();
     let (b8, b_rest) = b.as_chunks::<8>();
@@ -955,6 +973,22 @@ mod tests {
     fn shifts_down() {
         let f = shifted(300.0, -6.0);
         assert!((f - 300.0 * 2f32.powf(-0.5)).abs() <= 4.0, "got {f}");
+    }
+
+    /// The AVX build must give the same bits as the plain lanes, or the lag search would pick
+    /// different lags on a machine with AVX.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx_dot_gives_the_same_bits_as_the_plain_lanes() {
+        if !std::arch::is_x86_feature_detected!("avx") {
+            return;
+        }
+        let a: Vec<f32> = (0..241).map(|i| (i as f32 * 0.37).sin() * 0.9).collect();
+        let b: Vec<f32> = (0..241).map(|i| (i as f32 * 1.13).cos() * 0.7).collect();
+        for n in [0, 1, 7, 8, 9, 16, 100, 240, 241] {
+            let fast = unsafe { dot_avx(&a[..n], &b[..n]) };
+            assert_eq!(fast.to_bits(), dot_lanes(&a[..n], &b[..n]).to_bits(), "length {n}");
+        }
     }
 
     #[test]
