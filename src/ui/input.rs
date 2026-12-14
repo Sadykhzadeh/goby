@@ -432,6 +432,20 @@ impl<H: Host> App<H> {
                 },
             };
         }
+        // The arrows move a focused slider one step, and leave the gallery to its own focus.
+        if let (true, Hit::Slider(k)) = (self.keyboard, self.focus) {
+            let (_, _, step, _) = k.range();
+            let by = match key {
+                Key::Right | Key::Up => Some(step),
+                Key::Left | Key::Down => Some(-step),
+                _ => None,
+            };
+            if let Some(by) = by {
+                self.set_knob(k, self.knob(k) + by);
+                self.save();
+                return KeyAction::Handled;
+            }
+        }
         if self.page != Page::Voices {
             // Esc and Backspace go back, as in Windows Settings.
             if matches!(key, Key::Escape | Key::Back) {

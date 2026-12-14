@@ -286,6 +286,21 @@ fn a_device_menu_opens_from_the_keyboard_and_chooses_by_key() {
 }
 
 #[test]
+fn the_arrows_move_a_focused_slider_one_step_and_leave_the_gallery_alone() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.draw(&Record::default());
+    tab_to(&mut app, Hit::Slider(Knob::Volume));
+    let (before, voice) = (app.settings.volume, app.voice);
+    let (_, _, step, _) = Knob::Volume.range();
+    assert!(matches!(app.key(Key::Right), KeyAction::Handled));
+    assert!((app.settings.volume - (before + step)).abs() < 1e-4, "one step up");
+    app.key(Key::Left);
+    app.key(Key::Left);
+    assert!((app.settings.volume - (before - step)).abs() < 1e-4, "two steps down from there");
+    assert_eq!(app.voice, voice, "the arrows went to the slider, not the gallery");
+}
+
+#[test]
 fn a_voice_starred_twice_in_the_settings_file_is_listed_and_stepped_once() {
     let s = Settings {
         voice: "demon".into(),
