@@ -436,6 +436,8 @@ test("the structured data names the app, its version and licence as the Cargo.to
   const cargo = readFileSync(join(docs, "..", "Cargo.toml"), "utf8");
   const version = cargo.match(/^version = "(.*)"$/m)[1];
   const license = cargo.match(/^license = "(.*)"$/m)[1];
+  const generator = readFileSync(join(docs, "..", "site", "dsp-wasm", "src", "bin", "site.rs"), "utf8");
+  const sizeKb = generator.match(/^const SIZE_KB: &str = "(\d+)";$/m)[1];
   for (const [file, lang] of [["index.html", "en"], ["ru/index.html", "ru"]]) {
     const html = readFileSync(join(docs, file), "utf8");
     const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
@@ -443,7 +445,7 @@ test("the structured data names the app, its version and licence as the Cargo.to
     assert.equal(ld["@type"], "SoftwareApplication", file);
     assert.equal(ld.softwareVersion, version, file);
     assert.equal(ld.license, `https://spdx.org/licenses/${license}.html`, file);
-    assert.equal(ld.fileSize, "374 KB", file);
+    assert.equal(ld.fileSize, `${sizeKb} KB`, file);
     assert.equal(ld.description, description, file);
     assert.equal(ld.inLanguage, lang, file);
   }
