@@ -485,6 +485,24 @@ impl Vocoder {
     /// `note_hz` is the carrier root; with `chord` a major triad is played on top.
     #[inline]
     pub fn process(&mut self, x: f32, note_hz: f32, chord: bool) -> f32 {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx") {
+            // SAFETY: AVX was just checked to be available on this CPU.
+            return unsafe { self.process_avx(x, note_hz, chord) };
+        }
+        self.process_lanes(x, note_hz, chord)
+    }
+
+    /// The same step compiled for AVX, so each bank's sixteen bands take two 256-bit registers.
+    /// Only the instructions differ; every band does the same arithmetic in the same order.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx")]
+    unsafe fn process_avx(&mut self, x: f32, note_hz: f32, chord: bool) -> f32 {
+        self.process_lanes(x, note_hz, chord)
+    }
+
+    #[inline(always)]
+    fn process_lanes(&mut self, x: f32, note_hz: f32, chord: bool) -> f32 {
         let ratios = [1.0, 1.26, 1.5];
         let voices = if chord { 3 } else { 1 };
         let mut carrier = 0.0;
@@ -855,6 +873,26 @@ mod tests {
         let voiced = peak((0..SR as usize / 4).map(|i| v.process(sine(300.0, i, SR) * 0.5, 110.0, true)));
         assert!(silent < 1e-6);
         assert!(voiced > 0.01 && voiced.is_finite(), "{voiced}");
+    }
+
+    /// The AVX build of the vocoder must give the same bits as the plain one, for a chord
+    /// and for a single note, over speech-like input.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn vocoder_avx_gives_the_same_bits() {
+        if !std::arch::is_x86_feature_detected!("avx") {
+            return;
+        }
+        for chord in [false, true] {
+            let (mut plain, mut fast) = (Vocoder::new(48_000.0), Vocoder::new(48_000.0));
+            let mut noise = Noise::default();
+            for i in 0..20_000 {
+                let x = 0.3 * noise.next() * (i as f32 * 0.003).sin().abs();
+                let a = plain.process_lanes(x, 110.0, chord);
+                let b = unsafe { fast.process_avx(x, 110.0, chord) };
+                assert_eq!(a.to_bits(), b.to_bits(), "sample {i}, chord {chord}");
+            }
+        }
     }
 
     #[test]
