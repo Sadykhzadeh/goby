@@ -417,20 +417,65 @@ impl Compressor {
 /// Channel vocoder: the voice's spectral envelope, measured in 16 bands, shapes a buzzy
 /// synth (one note or a chord). The classic "talking synth" robot.
 pub struct Vocoder {
-    analysis: [Biquad; 16],
-    synthesis: [Biquad; 16],
+    analysis: Bank,
+    synthesis: Bank,
     envelopes: [Envelope; 16],
     phases: [f32; 3],
     sample_rate: f32,
 }
 
+/// Sixteen band-pass biquads of one shape, run side by side. Each band does exactly the
+/// arithmetic of a `Biquad` on its own; the state sits in arrays so the bands are worked
+/// several at a time.
+struct Bank {
+    b0: [f32; 16],
+    b1: [f32; 16],
+    b2: [f32; 16],
+    a1: [f32; 16],
+    a2: [f32; 16],
+    z1: [f32; 16],
+    z2: [f32; 16],
+}
+
+impl Bank {
+    fn new(sample_rate: f32) -> Self {
+        let band = |i: usize| 120.0 * (6000.0f32 / 120.0).powf(i as f32 / 15.0);
+        let filters: [Biquad; 16] = std::array::from_fn(|i| Biquad::new(Shape::Band, sample_rate, band(i), 6.0));
+        Self {
+            b0: filters.map(|f| f.b0),
+            b1: filters.map(|f| f.b1),
+            b2: filters.map(|f| f.b2),
+            a1: filters.map(|f| f.a1),
+            a2: filters.map(|f| f.a2),
+            z1: [0.0; 16],
+            z2: [0.0; 16],
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, x: f32) -> [f32; 16] {
+        let mut y = [0.0; 16];
+        for i in 0..16 {
+            let v = self.b0[i] * x + self.z1[i];
+            let z1 = self.b1[i] * x - self.a1[i] * v + self.z2[i];
+            let z2 = self.b2[i] * x - self.a2[i] * v;
+            self.z1[i] = if subnormal(z1) { 0.0 } else { z1 };
+            self.z2[i] = if subnormal(z2) { 0.0 } else { z2 };
+            y[i] = v;
+        }
+        y
+    }
+
+    fn clear(&mut self) {
+        (self.z1, self.z2) = ([0.0; 16], [0.0; 16]);
+    }
+}
+
 impl Vocoder {
     pub fn new(sample_rate: f32) -> Self {
-        let band = |i: usize| 120.0 * (6000.0f32 / 120.0).powf(i as f32 / 15.0);
-        let make = || std::array::from_fn(|i| Biquad::new(Shape::Band, sample_rate, band(i), 6.0));
         Self {
-            analysis: make(),
-            synthesis: make(),
+            analysis: Bank::new(sample_rate),
+            synthesis: Bank::new(sample_rate),
             envelopes: [Envelope::default(); 16],
             phases: [0.0; 3],
             sample_rate,
@@ -448,16 +493,19 @@ impl Vocoder {
             carrier += *phase * 2.0 - 1.0; // sawtooth: rich in harmonics for every band
         }
         carrier /= voices as f32;
+        let analysed = self.analysis.process(x);
+        let carried = self.synthesis.process(carrier);
         let mut out = 0.0;
         for i in 0..16 {
-            let level = self.envelopes[i].next(self.analysis[i].process(x), 0.05, 0.002);
-            out += self.synthesis[i].process(carrier) * level;
+            let level = self.envelopes[i].next(analysed[i], 0.05, 0.002);
+            out += carried[i] * level;
         }
         out * 6.0
     }
 
     pub fn clear(&mut self) {
-        self.analysis.iter_mut().chain(&mut self.synthesis).for_each(Biquad::clear);
+        self.analysis.clear();
+        self.synthesis.clear();
         self.envelopes.iter_mut().for_each(Envelope::clear);
     }
 }
