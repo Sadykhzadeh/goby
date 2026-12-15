@@ -421,10 +421,19 @@ impl Settings {
         )
     }
 
-    /// The file as it is on disk, which need not be UTF-8: a byte that is not costs its own
+    /// The file as it is on disk, which need not be UTF-8: Notepad's "Unicode" is UTF-16 with a
+    /// byte-order mark, and is read as that. A byte that is not valid UTF-8 costs its own
     /// line a character, not the whole file.
     pub fn parse_bytes(bytes: &[u8]) -> Settings {
-        Settings::parse(&String::from_utf8_lossy(bytes))
+        let wide = |pairs: &[u8], unit: fn([u8; 2]) -> u16| {
+            let units: Vec<u16> = pairs.as_chunks::<2>().0.iter().map(|&p| unit(p)).collect();
+            Settings::parse(&String::from_utf16_lossy(&units))
+        };
+        match bytes {
+            [0xff, 0xfe, rest @ ..] => wide(rest, u16::from_le_bytes),
+            [0xfe, 0xff, rest @ ..] => wide(rest, u16::from_be_bytes),
+            _ => Settings::parse(&String::from_utf8_lossy(bytes)),
+        }
     }
 
     #[cfg(windows)]
@@ -623,6 +632,19 @@ mod tests {
         assert_eq!(s.routed[0], "discord.exe");
         assert_eq!(Settings::parse_bytes(b"voice=demon\n").voice, "demon");
         assert_eq!(Settings::parse_bytes(&[0xff, 0xfe, 0xfd]), Settings::default(), "nothing but junk is the defaults");
+    }
+
+    #[test]
+    fn a_file_saved_as_utf16_with_a_byte_order_mark_is_read_like_any_other() {
+        let text = "input=Микрофон\r\nvoice=demon\r\nsemitones=3\r\nvolume=1.5\r\n";
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let le: Vec<u8> = [0xff, 0xfe].into_iter().chain(units.iter().flat_map(|u| u.to_le_bytes())).collect();
+        let be: Vec<u8> = [0xfe, 0xff].into_iter().chain(units.iter().flat_map(|u| u.to_be_bytes())).collect();
+        let want = Settings::parse(text);
+        assert_eq!(want.voice, "demon");
+        assert_eq!(Settings::parse_bytes(&le), want, "little-endian");
+        assert_eq!(Settings::parse_bytes(&be), want, "big-endian");
+        assert_eq!(Settings::parse_bytes(&[0xff, 0xfe, b'v']), Settings::default(), "half a unit is junk");
     }
 
     #[test]
