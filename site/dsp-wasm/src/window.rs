@@ -163,12 +163,16 @@ pub extern "C" fn ui_leave() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn ui_down(x: f32, y: f32, double: bool) {
-    let s = state();
-    if let Some(p) = s.app.down((x, y), double) {
-        let labels = p.labels.join("\n");
-        unsafe { menu(labels.as_ptr(), labels.len(), p.checked.map_or(-1, |c| c as i32), p.at.0, p.at.1) };
-        s.popup = Some(p);
+    if let Some(p) = app().down((x, y), double) {
+        show(p);
     }
+}
+
+/// Has the page open the menu a click or a key asked for.
+fn show(p: Popup) {
+    let labels = p.labels.join("\n");
+    unsafe { menu(labels.as_ptr(), labels.len(), p.checked.map_or(-1, |c| c as i32), p.at.0, p.at.1) };
+    state().popup = Some(p);
 }
 
 /// The open menu closed on item `i`, or on nothing when `i` is negative.
@@ -205,11 +209,38 @@ pub extern "C" fn ui_draggable(x: f32, y: f32) -> bool {
     app().draggable_at((x, y))
 }
 
-/// Arrows, Home, End, Escape, Backspace and S, numbered in that order.
+/// The keys of the window, numbered as docs/window.js lists them. False leaves the key to the
+/// page: also for a Tab past either end, which goes on to what is around the window.
 #[unsafe(no_mangle)]
 pub extern "C" fn ui_key(k: u32) -> bool {
-    let keys = [Key::Left, Key::Right, Key::Up, Key::Down, Key::Home, Key::End, Key::Escape, Key::Back, Key::Star];
-    keys.get(k as usize).is_some_and(|k| !matches!(app().key(*k), KeyAction::Ignored))
+    let keys = [
+        Key::Left,
+        Key::Right,
+        Key::Up,
+        Key::Down,
+        Key::Home,
+        Key::End,
+        Key::Escape,
+        Key::Back,
+        Key::Star,
+        Key::Tab,
+        Key::BackTab,
+        Key::Enter,
+        Key::Space,
+    ];
+    let Some(&key) = keys.get(k as usize).filter(|k| !app().tab_leaves(**k)) else { return false };
+    match app().key(key) {
+        KeyAction::Ignored => return false,
+        KeyAction::Handled => {}
+        KeyAction::Menu(p) => show(p),
+    }
+    true
+}
+
+/// The keyboard focus left the window for another part of the page.
+#[unsafe(no_mangle)]
+pub extern "C" fn ui_blur() {
+    app().blur();
 }
 
 /// Ctrl+Alt+G (0), Page Down (1), Page Up (2), when the hotkeys switch is on.

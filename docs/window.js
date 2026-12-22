@@ -3,7 +3,9 @@
 const TEXT = '"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif';
 const DISPLAY = '"Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif';
 const FONTS = [`12px ${TEXT}`, `14px ${TEXT}`, `600 14px ${TEXT}`, `600 20px ${DISPLAY}`, `600 28px ${DISPLAY}`];
-const KEYS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "Escape", "Backspace", "s"];
+// In the order of ui_key's list in site/dsp-wasm/src/window.rs.
+const KEYS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "Escape", "Backspace", "s",
+  "Tab", "Shift+Tab", "Enter", " "];
 const HOTKEYS = { KeyG: 0, PageDown: 1, PageUp: 2 };
 const LINKS = [, "https://azer.one", "https://vb-audio.com/Cable/"];
 const BG = "#201e1b"; // Mica over a warm wallpaper, as near as a flat colour gets
@@ -405,10 +407,19 @@ export async function open(wasm) {
     }
   }, { passive: false });
   canvas.addEventListener("keydown", e => {
-    const i = KEYS.indexOf(e.key.length === 1 ? e.key.toLowerCase() : e.key);
+    const back = e.key === "Tab" && e.shiftKey;
+    const i = KEYS.indexOf(back ? "Shift+Tab" : e.key.length === 1 ? e.key.toLowerCase() : e.key);
     if (i >= 0 && !e.ctrlKey && !e.altKey && x.ui_key(i)) {
       e.preventDefault();
       after();
+    }
+  });
+  // Not for the window's own menu, nor when another tab or program comes to the front: the
+  // canvas is still the page's active element then.
+  canvas.addEventListener("blur", () => {
+    if (menuEl.hidden && document.activeElement !== canvas) {
+      x.ui_blur();
+      kick();
     }
   });
   // The app's hotkeys work here too, while its switch for them is on.

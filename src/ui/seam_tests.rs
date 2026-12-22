@@ -211,6 +211,24 @@ fn tab_visits_each_stop_once_in_drawing_order_and_wraps_both_ways() {
 }
 
 #[test]
+fn tab_can_leave_the_window_at_either_end_and_comes_back_in_at_the_near_one() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    let ends = (app.stops[0].1, app.stops[app.stops.len() - 1].1);
+    for (key, near, far) in [(Key::Tab, ends.0, ends.1), (Key::BackTab, ends.1, ends.0)] {
+        assert!(!app.tab_leaves(key), "{key:?} has not been anywhere yet");
+        let mut steps = 0;
+        while !app.tab_leaves(key) {
+            app.key(key);
+            steps += 1;
+            assert!(steps > 1 || app.focus == near);
+        }
+        assert_eq!((app.focus, steps), (far, app.stops.len()), "{key:?} leaves only past every control");
+        app.blur();
+        assert!(!app.keyboard, "no ring while the keyboard is elsewhere");
+    }
+}
+
+#[test]
 fn tab_brings_a_settings_row_scrolled_out_of_view_into_the_pane() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     app.still = true;
