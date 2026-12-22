@@ -165,6 +165,10 @@ impl Host for DemoHost {
     }
 
     fn cable(&mut self) -> Option<(Endpoint, Endpoint)> {
+        #[cfg(test)]
+        if self.faults.away.contains(&CABLE_PLAY) {
+            return None;
+        }
         Some((ep(CABLE_PLAY, "Goby (VB-Audio Virtual Cable)"), ep("cable-record", "Goby Mic (VB-Audio Virtual Cable)")))
     }
 

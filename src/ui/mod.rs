@@ -549,6 +549,9 @@ impl<H: Host> App<H> {
         // Without the cable there is nothing to pin to, and "" would match every program.
         let Some(record) = self.cable.as_ref().map(|(_, r)| r.id.clone()) else {
             let states = vec![AppState::Waiting; self.settings.routed.len()];
+            // Nor is any of them hearing Goby, or choosing another microphone over it.
+            self.app_live.clear();
+            self.app_elsewhere.clear();
             if offered != self.mic_apps || states != self.app_state {
                 self.dirty = true;
             }

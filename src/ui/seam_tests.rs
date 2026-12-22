@@ -243,6 +243,25 @@ fn losing_the_only_microphone_is_said_at_once_and_in_the_window_s_language() {
 }
 
 #[test]
+fn a_program_is_not_shown_hearing_goby_once_the_cable_is_gone() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.shown = true;
+    app.down((app.lay.nav_programs.l + 5.0, app.lay.nav_programs.t + 5.0), false);
+    wait(&mut app, 3);
+    let drawn = |app: &mut App<DemoHost>| {
+        let g = Record::default();
+        app.draw(&g);
+        g.texts.take().into_iter().map(|(t, _)| t).collect::<Vec<_>>()
+    };
+    let live = tr!("programs.live");
+    assert!(drawn(&mut app).iter().any(|t| t == live), "CS2 is recording from Goby");
+    unplug(&mut app, &["cable-play"]);
+    wait(&mut app, 5);
+    assert!(app.cable.is_none());
+    assert!(!drawn(&mut app).iter().any(|t| t == live), "there is no Goby to hear");
+}
+
+#[test]
 fn the_scope_redraws_only_when_the_tone_would_change() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     app.shown = true;
