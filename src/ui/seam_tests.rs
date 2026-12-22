@@ -225,6 +225,24 @@ fn opening_the_device_menu_right_after_a_replug_uses_the_mic_it_shows() {
 }
 
 #[test]
+fn losing_the_only_microphone_is_said_at_once_and_in_the_window_s_language() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.still = true;
+    app.shown = true;
+    unplug(&mut app, &["mic", "headset", "webcam"]);
+    for _ in 0..4 {
+        app.tick();
+    }
+    app.dirty = false;
+    app.host.clock += Duration::from_secs(2);
+    app.tick();
+    assert_eq!(app.status, "No microphone found");
+    assert!(app.dirty, "the window still says it is reconnecting");
+    app.menu_done(Some(Pick::Lang), Some("ru".into()));
+    assert_eq!(app.status, "Микрофон не найден");
+}
+
+#[test]
 fn the_scope_redraws_only_when_the_tone_would_change() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     app.shown = true;

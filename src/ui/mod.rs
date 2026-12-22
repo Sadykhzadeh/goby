@@ -594,14 +594,19 @@ impl<H: Host> App<H> {
         self.dirty = true;
     }
 
+    /// What there is to say while a side has no device at all.
+    fn missing(&self) -> &'static str {
+        if self.inputs.is_empty() { tr!("status.no_mic") } else { tr!("status.no_output") }
+    }
+
     fn restart(&mut self) {
         // Release the devices before opening them again.
         self.host.stop();
         self.retry_at = None;
         let (Some(mic), Some(out)) = (self.inputs.get(self.input), self.outputs.get(self.output)) else {
             self.healthy = false;
-            self.status =
-                if self.inputs.is_empty() { tr!("status.no_mic").into() } else { tr!("status.no_output").into() };
+            self.status = self.missing().into();
+            self.dirty = true;
             return;
         };
         // A device opened in place of an unplugged one is not a choice: the setting keeps

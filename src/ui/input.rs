@@ -67,6 +67,10 @@ impl<H: Host> App<H> {
     fn set_language(&mut self, choice: String) {
         self.settings.lang = choice;
         lang::choose(&self.settings.lang, &self.host.language());
+        // Any other trouble is tried again within two seconds, and said again then.
+        if self.inputs.is_empty() || self.outputs.is_empty() {
+            self.status = self.missing().into();
+        }
         // The tabs are measured once per language, and the marker under them follows.
         self.tab_widths.clear();
         self.tab_w = Anim::default();
