@@ -46,6 +46,9 @@ mod lang;
 #[path = "../../../src/manifest.rs"]
 mod manifest;
 #[cfg(test)]
+#[path = "../../../src/reach.rs"]
+mod reach;
+#[cfg(test)]
 #[path = "../../../src/recent.rs"]
 mod recent;
 #[path = "../../../src/settings.rs"]
