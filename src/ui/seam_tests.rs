@@ -186,6 +186,17 @@ fn slider_readouts_read_as_they_did_with_float_formatting() {
 }
 
 #[test]
+fn a_knob_a_little_below_zero_reads_plain_zero() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    for k in [Knob::Tone, Knob::Gain] {
+        app.set_knob(k, -0.3);
+        assert!(app.readout(k).starts_with("0 "), "{k:?} reads {:?}", app.readout(k));
+    }
+    let saved = app.settings.render();
+    assert!(!saved.contains("=-0\n"), "{saved}");
+}
+
+#[test]
 fn s_stars_and_unstars_the_chosen_voice_from_the_keyboard() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     let was = app.is_favorite(app.voice);

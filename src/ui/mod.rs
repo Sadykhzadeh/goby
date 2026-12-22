@@ -623,7 +623,8 @@ impl<H: Host> App<H> {
 
     fn set_knob(&mut self, k: Knob, v: f32) {
         let (lo, hi, step, _) = k.range();
-        let v = clamp((v / step).round() * step, lo, hi);
+        // Plus zero, as rounding a little below zero gives -0, and that would be shown and saved.
+        let v = clamp((v / step).round() * step, lo, hi) + 0.0;
         let s = &mut self.settings;
         match k {
             Knob::Tone => s.semitones = v,
