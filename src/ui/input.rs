@@ -469,17 +469,24 @@ impl<H: Host> App<H> {
         if list.is_empty() {
             return KeyAction::Ignored;
         }
-        let pos = list.iter().position(|f| self.is_chosen(*f)).unwrap_or(0);
-        let next = match key {
-            Key::Left => pos.saturating_sub(1),
-            Key::Right => (pos + 1).min(list.len() - 1),
-            Key::Up => pos.saturating_sub(self.lay.cols),
-            Key::Down => (pos + self.lay.cols).min(list.len() - 1),
-            Key::Home => 0,
-            Key::End => list.len() - 1,
+        let (cols, last) = (self.lay.cols, list.len() - 1);
+        let pos = list.iter().position(|f| self.is_chosen(*f));
+        let next = match (key, pos) {
+            (Key::Home, _) => 0,
+            (Key::End, _) => last,
+            (Key::Left | Key::Right | Key::Up | Key::Down, None) => 0,
+            (Key::Left, Some(p)) => p.saturating_sub(1),
+            (Key::Right, Some(p)) => (p + 1).min(last),
+            (Key::Up, Some(p)) => p.checked_sub(cols).unwrap_or(p),
+            // From above the gap in a last row that is not full, to that row's last tile.
+            (Key::Down, Some(p)) if p / cols < last / cols => (p + cols).min(last),
+            (Key::Down, Some(p)) => p,
             _ => return KeyAction::Ignored,
         };
-        self.choose(list[next], false);
+        // Picking a voice puts its pitch back; an arrow that has nowhere to go must not.
+        if Some(next) != pos {
+            self.choose(list[next], false);
+        }
         // Keep the selection in view.
         let row = (next / self.lay.cols) as f32 * (TILE_H + TILE_GAP);
         let a = &mut self.gallery_scroll;

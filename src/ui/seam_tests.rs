@@ -412,6 +412,38 @@ fn the_arrows_move_a_focused_slider_one_step_and_leave_the_gallery_alone() {
 }
 
 #[test]
+fn the_arrows_start_at_the_first_tile_when_the_chosen_voice_is_on_another_shelf() {
+    let robot = voices::index_of("robot").unwrap();
+    let (mut app, _) = window(Settings { voice: "robot".into(), ..demo::settings() }, false, WIDTH);
+    app.shelf = Shelf::Group(Category::Creatures);
+    let first = app.filtered()[0];
+    assert!(!app.filtered().contains(&Fav::Voice(robot)));
+    app.key(Key::Right);
+    assert_eq!(app.current(), first, "Right went past the first tile");
+}
+
+#[test]
+fn an_arrow_with_nowhere_to_go_leaves_the_voice_as_it_is() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.shelf = Shelf::All;
+    let (cols, len) = (app.lay.cols, voices::ALL.len());
+    // From the top row up, from the first tile left, from the last row down, from the last tile right.
+    let last_row = (len - 1) / cols * cols;
+    for (at, key) in [(cols - 1, Key::Up), (0, Key::Left), (last_row, Key::Down), (len - 1, Key::Right)] {
+        app.choose(Fav::Voice(at), false);
+        app.set_knob(Knob::Tone, 3.0);
+        assert!(matches!(app.key(key), KeyAction::Handled), "the page around the window must not scroll");
+        assert_eq!((app.voice, app.settings.semitones), (at, 3.0), "{key:?} from tile {at}");
+    }
+    // A last row that is not full still has a tile for whoever comes from above its gap.
+    if len % cols != 0 {
+        app.choose(Fav::Voice(last_row - 1), false);
+        app.key(Key::Down);
+        assert_eq!(app.voice, len - 1);
+    }
+}
+
+#[test]
 fn a_voice_starred_twice_in_the_settings_file_is_listed_and_stepped_once() {
     let s = Settings {
         voice: "demon".into(),
