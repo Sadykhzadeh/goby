@@ -426,6 +426,27 @@ impl<H: Host> App<H> {
         true
     }
 
+    // The app's window has nothing around it for Tab to go on to.
+    #[cfg_attr(windows, allow(dead_code))]
+    /// Whether `key` is a Tab from the last control, or a Shift+Tab from the first, that goes
+    /// on to the page around the window rather than round to its other end.
+    pub fn tab_leaves(&self, key: Key) -> bool {
+        let end = match key {
+            Key::Tab => self.stops.last(),
+            Key::BackTab => self.stops.first(),
+            _ => None,
+        };
+        self.keyboard && end.is_some_and(|(_, h)| *h == self.focus)
+    }
+
+    // The app's window keeps its place while another program has the keyboard.
+    #[cfg_attr(windows, allow(dead_code))]
+    /// The keyboard went elsewhere on the page: coming back starts at the near end again.
+    pub fn blur(&mut self) {
+        self.focus = Hit::None;
+        self.pointer_used();
+    }
+
     /// Arrow keys walk the gallery like a native grid view. Enter and Space press the control
     /// the keyboard is on; a menu that press opens comes back to be shown.
     pub fn key(&mut self, key: Key) -> KeyAction {

@@ -346,6 +346,122 @@ test("a sample that never answers is given up on, and the next press asks again"
   assert.equal(fetches.length, 2, "the next press asks for the sample again");
 });
 
+// Opens the window with a stand-in for goby.wasm whose exports note their calls, and gives back
+// the canvas's listeners. `answers` says what an export returns.
+async function openWindow(answers = {}) {
+  const source = readFileSync(join(docs, "window.js"), "utf8")
+    .replace(/^export /gm, "")
+    .replaceAll("import.meta.url", '"https://goby.azer.one/window.js"');
+  const calls = [];
+  const element = () => {
+    const listeners = {};
+    return {
+      listeners,
+      style: {},
+      hidden: true,
+      disabled: false,
+      clientWidth: 1000,
+      clientHeight: 680,
+      children: [],
+      classList: { toggle() {} },
+      setAttribute() {},
+      addEventListener: (type, fn) => (listeners[type] ??= []).push(fn),
+      append() {},
+      contains: () => false,
+      getContext: () => ({}),
+      querySelector: () => ({ replaceWith() {} }),
+    };
+  };
+  const elements = { texts: { textContent: "{}" } };
+  const canvas = element();
+  const document = {
+    ...element(),
+    documentElement: { lang: "en" },
+    getElementById: id => (elements[id] ??= element()),
+    createElement: () => canvas,
+    activeElement: canvas,
+  };
+  const memory = { buffer: new ArrayBuffer(4096) };
+  const exports = new Proxy({ memory }, {
+    get: (known, name) => known[name] ?? ((...args) => {
+      calls.push([name, ...args]);
+      return answers[name] ?? 0;
+    }),
+  });
+  const ctx = {
+    document,
+    WebAssembly: { instantiate: () => Promise.resolve({ instance: { exports } }) },
+    ResizeObserver: class { observe() {} },
+    matchMedia: () => ({ matches: false }),
+    requestAnimationFrame() {},
+    fetch: () => Promise.resolve({ ok: false, status: 404 }),
+    visualViewport: undefined,
+    devicePixelRatio: 1,
+    AbortSignal,
+    URL,
+    TextDecoder,
+    TextEncoder,
+    console,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(source, ctx, { filename: "window.js" });
+  await vm.runInContext("open(new ArrayBuffer(0))", ctx);
+  const press = (key, modifiers = {}) => {
+    const e = { key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...modifiers, prevented: false };
+    e.preventDefault = () => (e.prevented = true);
+    calls.length = 0;
+    for (const fn of canvas.listeners.keydown) fn(e);
+    return { key: calls.find(c => c[0] === "ui_key")?.[1], prevented: e.prevented };
+  };
+  return { calls, canvas, document, press };
+}
+
+test("the window's keys are numbered alike in window.js and in the wasm", async () => {
+  const rust = readFileSync(join(docs, "..", "site", "dsp-wasm", "src", "window.rs"), "utf8");
+  const list = rust.match(/fn ui_key[\s\S]*?let keys = \[([\s\S]*?)\];/)[1].match(/Key::\w+/g).map(k => k.slice(5));
+  const pressed = {
+    Left: ["ArrowLeft"], Right: ["ArrowRight"], Up: ["ArrowUp"], Down: ["ArrowDown"], Home: ["Home"], End: ["End"],
+    Escape: ["Escape"], Back: ["Backspace"], Star: ["s"], Tab: ["Tab"], BackTab: ["Tab", { shiftKey: true }],
+    Enter: ["Enter"], Space: [" "],
+  };
+  assert.deepEqual([...list].sort(), Object.keys(pressed).sort());
+  const { press } = await openWindow({ ui_key: 1 });
+  for (const [name, args] of Object.entries(pressed)) {
+    assert.deepEqual(press(...args), { key: list.indexOf(name), prevented: true }, name);
+  }
+});
+
+test("a key the window has no use for goes on to the page", async () => {
+  const { press } = await openWindow({ ui_key: 0 });
+  // Tab past the last control has to reach the next link, not stay in the canvas for ever.
+  assert.equal(press("Tab").prevented, false);
+  assert.equal(press(" ").prevented, false);
+  assert.deepEqual(press("Tab", { ctrlKey: true }), { key: undefined, prevented: false });
+});
+
+test("a browser shortcut with Ctrl, Alt or Cmd is not taken for a key of the window", async () => {
+  const { press } = await openWindow({ ui_key: 1 });
+  for (const held of ["ctrlKey", "altKey", "metaKey"]) {
+    for (const key of ["s", "ArrowLeft"]) {
+      assert.deepEqual(press(key, { [held]: true }), { key: undefined, prevented: false }, `${held} ${key}`);
+    }
+  }
+});
+
+test("the window forgets its place when the keyboard moves on, not when its tab is left or its menu opens", async () => {
+  const { calls, canvas, document } = await openWindow();
+  const blurred = () => {
+    calls.length = 0;
+    for (const fn of canvas.listeners.blur) fn({});
+    return calls.some(c => c[0] === "ui_blur");
+  };
+  assert.equal(blurred(), false, "another tab came to the front");
+  document.activeElement = {};
+  assert.equal(blurred(), true, "Tab went on to the next link");
+  document.getElementById("menu").hidden = false;
+  assert.equal(blurred(), false, "the menu took the focus");
+});
+
 test("the hero's pause control holds the voices, and a second press turns them again", () => {
   const siteJs = readFileSync(join(docs, "site.js"), "utf8");
   const run = runSiteScript(siteJs, { clock: 10_000 });
