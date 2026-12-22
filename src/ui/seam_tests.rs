@@ -273,6 +273,14 @@ fn enter_presses_the_focused_control_and_space_flips_a_focused_toggle() {
 }
 
 #[test]
+fn tab_goes_past_the_hint_that_nobody_hears_goby() {
+    let (mut app, _) = window(Settings { routed: Vec::new(), ..demo::settings() }, false, WIDTH);
+    assert!(app.hits.iter().filter(|(_, h)| *h == Hit::Nav(Page::Programs)).count() == 2, "the hint is clickable");
+    tab_to(&mut app, Hit::Toggle(Switch::Effect));
+    tab_to(&mut app, Hit::Gallery);
+}
+
+#[test]
 fn a_device_menu_opens_from_the_keyboard_and_chooses_by_key() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);

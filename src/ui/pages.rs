@@ -240,8 +240,9 @@ impl<H: Host> App<H> {
         let line_r = R::new(r.l + 20.0, r.t + 40.0, text_w(420.0), 18.0);
         g.text(&line, Font::Caption, line_r, Align::Start, color);
         if unheard {
+            // Not a stop for Tab: the rail's own item goes to the same page, and with one
+            // control listed twice Tab would go back to the first and round again.
             self.hits.push((line_r, Hit::Nav(Page::Programs)));
-            self.stops.push((line_r, Hit::Nav(Page::Programs)));
         }
 
         match aside {
