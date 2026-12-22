@@ -365,6 +365,25 @@ fn the_focus_ring_stays_inside_its_pane_and_is_whole_at_the_edge() {
 }
 
 #[test]
+fn a_press_on_the_title_never_reaches_a_slider_scrolled_under_it() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.still = true;
+    app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);
+    app.advanced = true;
+    app.draw(&Record::default());
+    // Scroll until only the lower edge of the gain card is left in the pane.
+    let pane = app.lay.pane;
+    let slider = app.stops.iter().find(|(_, h)| *h == Hit::Slider(Knob::Gain)).map(|(r, _)| *r).unwrap();
+    let to = slider.b + 4.0 - pane.t;
+    app.settings_scroll = Anim { value: to, target: to };
+    app.draw(&Record::default());
+    let gain = app.settings.mic_gain_db;
+    app.down((pane.l + pane.w() * 0.9, pane.t - 10.0), false);
+    app.up();
+    assert_eq!(app.settings.mic_gain_db, gain, "the press went to a slider that is not visible");
+}
+
+#[test]
 fn a_device_menu_opens_from_the_keyboard_and_chooses_by_key() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);

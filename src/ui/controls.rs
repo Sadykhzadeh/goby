@@ -69,7 +69,11 @@ impl<H: Host> App<H> {
             accent,
         );
         self.tracks.push((k, track));
-        self.hits.push((grab(track), Hit::Slider(k)));
+        let mut visible = grab(track);
+        if self.page != Page::Voices {
+            visible = R { t: visible.t.max(self.lay.pane.t), b: visible.b.min(self.lay.pane.b), ..visible };
+        }
+        self.hits.push((visible, Hit::Slider(k)));
         self.stops.push((grab(track), Hit::Slider(k)));
     }
 
