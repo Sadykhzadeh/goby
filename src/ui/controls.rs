@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// How far below a knob's top its slider is, under the title and the value.
+pub(super) const KNOB_TRACK: f32 = 48.0;
+
 impl<H: Host> App<H> {
     pub(super) fn card(&self, g: &dyn Canvas, r: R, radius: f32, hovered: bool) {
         let th = &self.theme;
@@ -63,9 +66,8 @@ impl<H: Host> App<H> {
             accent,
         );
         self.tracks.push((k, track));
-        let grab = R { l: track.l - 10.0, t: yc - 12.0, r: track.r + 10.0, b: yc + 12.0 };
-        self.hits.push((grab, Hit::Slider(k)));
-        self.stops.push((grab, Hit::Slider(k)));
+        self.hits.push((grab(track), Hit::Slider(k)));
+        self.stops.push((grab(track), Hit::Slider(k)));
     }
 
     /// The keyboard focus ring: a 2 DIP line just outside `r`, in the text colour so it shows
@@ -109,6 +111,9 @@ impl<H: Host> App<H> {
         if r.intersects(&self.lay.pane) {
             self.card(g, r, 4.0, false);
             self.knob_block(g, r, k, icon, title, 52.0);
+        } else {
+            // Kept even when scrolled out of view, so Tab can bring it back.
+            self.stops.push((grab(knob_track(r)), Hit::Slider(k)));
         }
         *y += 84.0 + CARD_GAP;
     }
@@ -123,7 +128,7 @@ impl<H: Host> App<H> {
         g.text(title, Font::Body, title_r, Align::Start, th.text());
         let value = R::new(r.r - 96.0, r.t + 12.0, 80.0, 24.0);
         g.text(&self.readout(k), Font::Caption, value, Align::End, th.text_secondary());
-        self.slider(g, k, R::new(r.l + 26.0, r.t + 48.0, r.w() - 52.0, 24.0));
+        self.slider(g, k, knob_track(r));
     }
 
     /// SettingsCard row: icon, title, description, and a toggle or chevron on the right.
@@ -217,6 +222,16 @@ impl<H: Host> App<H> {
         }
         *y += 68.0 + CARD_GAP;
     }
+}
+
+/// The track of the slider in a knob's block or card at `r`.
+fn knob_track(r: R) -> R {
+    R::new(r.l + 26.0, r.t + KNOB_TRACK, r.w() - 52.0, 24.0)
+}
+
+/// Where a press takes hold of the slider on `track`: past both ends by the thumb's radius.
+fn grab(track: R) -> R {
+    R { l: track.l - 10.0, r: track.r + 10.0, ..track }
 }
 
 /// What a settings row shows on its left: a Segoe Fluent glyph, a program's own icon, or

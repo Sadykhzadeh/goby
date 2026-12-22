@@ -300,6 +300,31 @@ fn a_key_never_presses_a_control_of_the_page_just_left() {
 }
 
 #[test]
+fn tab_reaches_the_sliders_scrolled_out_of_the_settings_page() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.still = true;
+    app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);
+    app.advanced = true;
+    app.draw(&Record::default());
+    let mut seen = Vec::new();
+    for _ in 0..app.stops.len() + 4 {
+        app.key(Key::Tab);
+        app.tick();
+        app.draw(&Record::default());
+        seen.push(app.focus);
+    }
+    for k in [Knob::Mix, Knob::Gain, Knob::Gate] {
+        assert!(seen.contains(&Hit::Slider(k)), "{k:?} was passed over: {seen:?}");
+    }
+    tab_to(&mut app, Hit::Slider(Knob::Gate));
+    app.tick();
+    app.draw(&Record::default());
+    let slider = hit(&app, Hit::Slider(Knob::Gate));
+    let pane = app.lay.pane;
+    assert!(slider.t >= pane.t && slider.b <= pane.b, "{slider:?} is outside {pane:?}");
+}
+
+#[test]
 fn a_device_menu_opens_from_the_keyboard_and_chooses_by_key() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);

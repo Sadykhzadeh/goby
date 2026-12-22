@@ -309,7 +309,9 @@ impl<H: Host> App<H> {
         // The rail is beside the pages, never scrolled; the rows of a page may be.
         let at = self.stops.iter().find(|(_, h)| *h == next).map(|(r, _)| *r);
         if let (Some(r), false) = (at, matches!(next, Hit::Nav(_))) {
-            self.reveal(r);
+            // A slider is brought in with its whole card: the title and the value are above it.
+            let slider = matches!(next, Hit::Slider(_));
+            self.reveal(if slider { R { t: r.t - controls::KNOB_TRACK, b: r.b + 12.0, ..r } } else { r });
         }
     }
 
