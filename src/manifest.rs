@@ -1,4 +1,5 @@
-//! The update manifest: its format, its version numbers and the choice of the newest release.
+//! The update manifest: its format, its version numbers, the choice of the newest release and
+//! when it is time to look for one.
 //! Nothing here calls Windows, so the rules sit apart from the signature check and the
 //! fetching, which stay in update.rs.
 
@@ -85,6 +86,15 @@ pub fn parse(text: &str) -> Option<Manifest> {
     }
     (!urls.is_empty()).then_some(())?;
     Some(Manifest { version: version?, size: size?, sha256: sha256?, urls })
+}
+
+/// A day, give or take the hour a computer happens to start at.
+const EVERY: u64 = 20 * 60 * 60;
+
+/// Whether a check is due. A last check that lies in the future, as after the clock was set
+/// back, is due at once: a check then records the real time, so the wait starts over.
+pub fn due(now: u64, last: u64) -> bool {
+    now < last || now - last >= EVERY
 }
 
 /// The newest of `found` that is newer than `current`. A release equal to the running one is
@@ -263,5 +273,17 @@ mod tests {
         assert_eq!(parse_version("+1.2.3"), None);
         assert_eq!(parse_version("007"), None);
         assert_eq!(parse_version("0.6.0"), Some((0, 6, 0)), "what Cargo.toml says today");
+    }
+
+    #[test]
+    fn a_check_waits_a_day_and_is_due_again_when_the_clock_went_back() {
+        let last = 1_800_000_000;
+        assert!(!due(last, last));
+        assert!(!due(last + EVERY - 1, last));
+        assert!(due(last + EVERY, last));
+        assert!(due(last - 1, last));
+        assert!(due(last - 365 * 24 * 60 * 60, last));
+        assert!(due(0, u64::MAX));
+        assert!(!due(u64::MAX, u64::MAX - EVERY + 1));
     }
 }

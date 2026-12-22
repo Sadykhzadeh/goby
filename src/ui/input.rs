@@ -24,7 +24,7 @@ impl<H: Host> App<H> {
 
     /// The device menu under a picker card, keyed by endpoint id.
     fn device_popup(&mut self, pick: Pick) -> Option<Popup> {
-        self.refresh_devices();
+        self.follow_devices();
         let card = self.hits.iter().find(|(_, h)| *h == Hit::Pick(pick)).map(|(r, _)| *r)?;
         let (items, selected) =
             if pick == Pick::Mic { (&self.inputs, self.input) } else { (&self.outputs, self.output) };
@@ -67,6 +67,10 @@ impl<H: Host> App<H> {
     fn set_language(&mut self, choice: String) {
         self.settings.lang = choice;
         lang::choose(&self.settings.lang, &self.host.language());
+        // Any other trouble is tried again within two seconds, and said again then.
+        if self.inputs.is_empty() || self.outputs.is_empty() {
+            self.status = self.missing().into();
+        }
         // The tabs are measured once per language, and the marker under them follows.
         self.tab_widths.clear();
         self.tab_w = Anim::default();
@@ -282,6 +286,10 @@ impl<H: Host> App<H> {
             }
             self.hits.clear();
             self.hover = Hit::None;
+            // The control the keyboard was on went with the page; only the rail stays.
+            if !matches!(self.focus, Hit::Nav(_)) {
+                self.focus = Hit::None;
+            }
         }
         self.dirty = true;
     }
@@ -305,7 +313,9 @@ impl<H: Host> App<H> {
         // The rail is beside the pages, never scrolled; the rows of a page may be.
         let at = self.stops.iter().find(|(_, h)| *h == next).map(|(r, _)| *r);
         if let (Some(r), false) = (at, matches!(next, Hit::Nav(_))) {
-            self.reveal(r);
+            // A slider is brought in with its whole card: the title and the value are above it.
+            let slider = matches!(next, Hit::Slider(_));
+            self.reveal(if slider { R { t: r.t - controls::KNOB_TRACK, b: r.b + 12.0, ..r } } else { r });
         }
     }
 
@@ -416,6 +426,27 @@ impl<H: Host> App<H> {
         true
     }
 
+    // The app's window has nothing around it for Tab to go on to.
+    #[cfg_attr(windows, allow(dead_code))]
+    /// Whether `key` is a Tab from the last control, or a Shift+Tab from the first, that goes
+    /// on to the page around the window rather than round to its other end.
+    pub fn tab_leaves(&self, key: Key) -> bool {
+        let end = match key {
+            Key::Tab => self.stops.last(),
+            Key::BackTab => self.stops.first(),
+            _ => None,
+        };
+        self.keyboard && end.is_some_and(|(_, h)| *h == self.focus)
+    }
+
+    // The app's window keeps its place while another program has the keyboard.
+    #[cfg_attr(windows, allow(dead_code))]
+    /// The keyboard went elsewhere on the page: coming back starts at the near end again.
+    pub fn blur(&mut self) {
+        self.focus = Hit::None;
+        self.pointer_used();
+    }
+
     /// Arrow keys walk the gallery like a native grid view. Enter and Space press the control
     /// the keyboard is on; a menu that press opens comes back to be shown.
     pub fn key(&mut self, key: Key) -> KeyAction {
@@ -463,17 +494,25 @@ impl<H: Host> App<H> {
         if list.is_empty() {
             return KeyAction::Ignored;
         }
-        let pos = list.iter().position(|f| self.is_chosen(*f)).unwrap_or(0);
-        let next = match key {
-            Key::Left => pos.saturating_sub(1),
-            Key::Right => (pos + 1).min(list.len() - 1),
-            Key::Up => pos.saturating_sub(self.lay.cols),
-            Key::Down => (pos + self.lay.cols).min(list.len() - 1),
-            Key::Home => 0,
-            Key::End => list.len() - 1,
+        let (cols, last) = (self.lay.cols, list.len() - 1);
+        let pos = list.iter().position(|f| self.is_chosen(*f));
+        let next = match (key, pos) {
+            (Key::Home, _) => 0,
+            (Key::End, _) => last,
+            (Key::Left | Key::Right | Key::Up | Key::Down, None) => 0,
+            // Past the tiles that would change nothing: from one of those the way on is the same.
+            (Key::Left, Some(p)) => (0..p).rev().find(|n| !self.plays(list[*n])).unwrap_or(p),
+            (Key::Right, Some(p)) => (p + 1..=last).find(|n| !self.plays(list[*n])).unwrap_or(p),
+            (Key::Up, Some(p)) => p.checked_sub(cols).unwrap_or(p),
+            // From above the gap in a last row that is not full, to that row's last tile.
+            (Key::Down, Some(p)) if p / cols < last / cols => (p + cols).min(last),
+            (Key::Down, Some(p)) => p,
             _ => return KeyAction::Ignored,
         };
-        self.choose(list[next], false);
+        // Picking a voice puts its pitch back; an arrow that has nowhere to go must not.
+        if Some(next) != pos {
+            self.choose(list[next], false);
+        }
         // Keep the selection in view.
         let row = (next / self.lay.cols) as f32 * (TILE_H + TILE_GAP);
         let a = &mut self.gallery_scroll;
@@ -502,9 +541,16 @@ impl<H: Host> App<H> {
         if list.is_empty() {
             list = (1..voices::ALL.len()).map(Fav::Voice).collect();
         }
-        if let Some(f) = step_in(&list, Some(self.current()), step) {
-            self.choose(f, true);
+        // Past the ones that would change nothing: from one of those the next step is the same.
+        let mut at = self.current();
+        for _ in 0..list.len() {
+            let Some(f) = step_in(&list, Some(at), step) else { return };
+            at = f;
+            if !self.plays(f) {
+                break;
+            }
         }
+        self.choose(at, true);
     }
 }
 

@@ -215,8 +215,8 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "js.window",
-        "Goby's window. Arrow keys pick a voice; Escape goes back to the voices.",
-        "Окно Goby. Стрелки выбирают голос, Escape возвращает к голосам.",
+        "Goby's window. Tab moves through its controls, Enter or Space presses one, arrow keys pick a voice, and Escape goes back to the voices.",
+        "Окно Goby. Tab переходит между элементами, Enter или пробел нажимает, стрелки выбирают голос, Escape возвращает к голосам.",
     ),
     (
         "js.unsupported",

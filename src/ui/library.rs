@@ -20,13 +20,25 @@ impl<H: Host> App<H> {
 
     /// The saved voice that is set exactly as it is playing now, if any.
     pub(super) fn active_preset(&self) -> Option<usize> {
-        let s = &self.settings;
-        let id = voices::ALL[self.voice].id;
-        s.presets.iter().position(|p| p.matches(id, s.semitones, s.dry_mix, s.volume))
+        (0..self.settings.presets.len()).find(|p| self.plays(Fav::Preset(*p)))
     }
 
     pub(super) fn current(&self) -> Fav {
         self.active_preset().map_or(Fav::Voice(self.voice), Fav::Preset)
+    }
+
+    /// Picking `f` would change nothing: it is what plays now. A saved voice at the catalog's
+    /// own pitch and the same voice starred are one sound, as picking either keeps the mix and
+    /// the volume it finds.
+    pub(super) fn plays(&self, f: Fav) -> bool {
+        let s = &self.settings;
+        match f {
+            Fav::Voice(i) => i == self.voice && s.semitones == 0.0,
+            Fav::Preset(p) => s
+                .presets
+                .get(p)
+                .is_some_and(|p| p.matches(voices::ALL[self.voice].id, s.semitones, s.dry_mix, s.volume)),
+        }
     }
 
     /// The voice a tile plays, for its waveform.
