@@ -281,6 +281,25 @@ fn tab_goes_past_the_hint_that_nobody_hears_goby() {
 }
 
 #[test]
+fn a_key_never_presses_a_control_of_the_page_just_left() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);
+    app.draw(&Record::default());
+    tab_to(&mut app, Hit::Toggle(Switch::Gate));
+    let before = app.settings.gate;
+    app.key(Key::Escape);
+    assert_eq!(app.page, Page::Voices);
+    app.draw(&Record::default());
+    assert!(matches!(app.key(Key::Space), KeyAction::Ignored));
+    assert_eq!(app.settings.gate, before, "Space flipped a switch that is not on screen");
+    // Going to a page from the rail keeps the keyboard on the rail.
+    tab_to(&mut app, Hit::Nav(Page::Programs));
+    app.key(Key::Enter);
+    app.draw(&Record::default());
+    assert_eq!(app.focus, Hit::Nav(Page::Programs));
+}
+
+#[test]
 fn a_device_menu_opens_from_the_keyboard_and_chooses_by_key() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);

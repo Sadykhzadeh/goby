@@ -282,6 +282,10 @@ impl<H: Host> App<H> {
             }
             self.hits.clear();
             self.hover = Hit::None;
+            // The control the keyboard was on went with the page; only the rail stays.
+            if !matches!(self.focus, Hit::Nav(_)) {
+                self.focus = Hit::None;
+            }
         }
         self.dirty = true;
     }
