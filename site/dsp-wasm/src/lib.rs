@@ -41,10 +41,13 @@ mod draw;
 mod host;
 #[path = "../../../src/lang.rs"]
 mod lang;
-// The update manifest's rules call no Windows API; only the tests of this build need them.
+// These rules of the app call no Windows API; only the tests of this build need them.
 #[cfg(test)]
 #[path = "../../../src/manifest.rs"]
 mod manifest;
+#[cfg(test)]
+#[path = "../../../src/recent.rs"]
+mod recent;
 #[path = "../../../src/settings.rs"]
 mod settings;
 #[path = "../../../src/theme.rs"]
