@@ -463,7 +463,8 @@ impl<H: Host> App<H> {
     }
 
     /// Unplugging the chosen mic (or output) moves Goby to another one; this moves it back
-    /// once the chosen one is plugged in again. Only lists endpoints while that is pending.
+    /// once the chosen one is plugged in again. With no mic (or output) at all, the first one
+    /// to appear will do. Only lists endpoints while either is pending.
     fn rejoin_chosen_devices(&mut self) {
         if self.retry_at.is_some() {
             return;
@@ -473,9 +474,16 @@ impl<H: Host> App<H> {
         let away = |chosen: &str, open: Option<&Endpoint>| !chosen.is_empty() && !in_use(chosen, open);
         let mic_away = away(&self.settings.input, self.inputs.get(self.input));
         let out_away = away(&self.settings.output, self.outputs.get(self.output));
+        let (no_mic, no_out) = (self.inputs.is_empty(), self.outputs.is_empty());
         let host = &mut self.host;
-        let mut back = |capture: bool, id: &str| host.devices(capture).iter().any(|e| e.id == id);
-        if (mic_away && back(true, &self.settings.input)) || (out_away && back(false, &self.settings.output)) {
+        let mut back = |capture: bool, none: bool, id: &str| {
+            let found = host.devices(capture);
+            if none { !found.is_empty() } else { found.iter().any(|e| e.id == id) }
+        };
+        let mic_back = (mic_away || no_mic) && back(true, no_mic, &self.settings.input);
+        let out_back = (out_away || no_out) && back(false, no_out, &self.settings.output);
+        // With one side still missing there is nothing to open yet.
+        if (mic_back || out_back) && (mic_back || !no_mic) && (out_back || !no_out) {
             self.refresh_devices();
             self.restart();
         }

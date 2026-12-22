@@ -173,6 +173,37 @@ fn a_device_that_will_not_open_is_tried_again_until_it_does() {
 }
 
 #[test]
+fn a_first_microphone_plugged_in_while_goby_is_open_starts_it() {
+    // A desktop with no microphone at all, and nothing chosen yet.
+    let mut host = DemoHost::default();
+    host.faults.away = vec!["mic", "headset", "webcam"];
+    let mut app = App::new(host, demo::settings(), Theme::new(true, [0; 7]), 96.0);
+    assert!(!app.healthy && app.status == "No microphone found");
+    wait(&mut app, 5);
+    assert!(app.host.faults.opened.is_empty());
+    app.host.faults.away = vec!["headset", "webcam"];
+    wait(&mut app, 3);
+    assert_eq!(last_opened(&app), ("mic", "cable-play"));
+    assert!(app.healthy && app.status.is_empty());
+    assert_eq!(app.settings.input, "mic", "the first run adopts it");
+}
+
+#[test]
+fn another_microphone_stands_in_when_the_chosen_one_was_the_only_one() {
+    let s = Settings { input: "headset".into(), output: "cable-play".into(), ..demo::settings() };
+    let (mut app, _) = window(s, false, WIDTH);
+    unplug(&mut app, &["mic", "headset", "webcam"]);
+    wait(&mut app, 5);
+    assert_eq!(app.status, "No microphone found");
+    let opened = app.host.faults.opened.len();
+    app.host.faults.away = vec!["mic", "headset"];
+    wait(&mut app, 3);
+    assert_eq!(last_opened(&app), ("webcam", "cable-play"));
+    assert_eq!(app.host.faults.opened.len(), opened + 1);
+    assert_eq!(app.settings.input, "headset", "still the one to go back to");
+}
+
+#[test]
 fn the_scope_redraws_only_when_the_tone_would_change() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     app.shown = true;
