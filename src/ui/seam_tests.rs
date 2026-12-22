@@ -124,6 +124,148 @@ fn a_device_menu_chooses_by_key() {
     assert!(app.host.live, "speakers are heard");
 }
 
+/// Lets `secs` pass on the sample system's clock, half a second at a time.
+fn wait(app: &mut App<DemoHost>, secs: u64) {
+    for _ in 0..secs * 2 {
+        app.host.clock += Duration::from_millis(500);
+        app.tick();
+    }
+}
+
+/// Takes the microphone and output in use away and lets Windows say so.
+fn unplug(app: &mut App<DemoHost>, ids: &[&'static str]) {
+    app.host.faults.away.extend(ids);
+    app.host.faults.lost = true;
+    app.tick();
+}
+
+fn last_opened(app: &App<DemoHost>) -> (&str, &str) {
+    let (mic, out) = app.host.faults.opened.last().expect("something was opened");
+    (mic, out)
+}
+
+#[test]
+fn an_unplugged_mic_is_stood_in_for_and_taken_back_when_it_returns() {
+    let s = Settings { input: "headset".into(), output: "cable-play".into(), ..demo::settings() };
+    let (mut app, _) = window(s, false, WIDTH);
+    assert_eq!(last_opened(&app), ("headset", "cable-play"));
+    unplug(&mut app, &["headset"]);
+    assert!(!app.healthy && app.status == "Device lost, reconnecting…", "{:?}", app.status);
+    wait(&mut app, 3);
+    assert!(app.healthy);
+    assert_eq!(last_opened(&app), ("mic", "cable-play"), "Windows' default stands in");
+    assert_eq!(app.settings.input, "headset", "a stand-in is not a choice");
+    let opened = app.host.faults.opened.len();
+    wait(&mut app, 10);
+    assert_eq!(app.host.faults.opened.len(), opened, "nothing is reopened while it is away");
+    app.host.faults.away.clear();
+    wait(&mut app, 3);
+    assert_eq!(last_opened(&app), ("headset", "cable-play"), "taken back");
+}
+
+#[test]
+fn a_device_that_will_not_open_is_tried_again_until_it_does() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.host.faults.refuse = Some("The microphone is in use by another program");
+    app.host.faults.lost = true;
+    wait(&mut app, 7);
+    assert!(!app.healthy && app.status == "The microphone is in use by another program", "{:?}", app.status);
+    let opened = app.host.faults.opened.len();
+    app.host.faults.refuse = None;
+    wait(&mut app, 3);
+    assert!(app.healthy && app.status.is_empty());
+    assert_eq!(app.host.faults.opened.len(), opened + 1, "opened once, then left alone");
+}
+
+#[test]
+fn a_first_microphone_plugged_in_while_goby_is_open_starts_it() {
+    // A desktop with no microphone at all, and nothing chosen yet.
+    let mut host = DemoHost::default();
+    host.faults.away = vec!["mic", "headset", "webcam"];
+    let mut app = App::new(host, demo::settings(), Theme::new(true, [0; 7]), 96.0);
+    assert!(!app.healthy && app.status == "No microphone found");
+    wait(&mut app, 5);
+    assert!(app.host.faults.opened.is_empty());
+    app.host.faults.away = vec!["headset", "webcam"];
+    wait(&mut app, 3);
+    assert_eq!(last_opened(&app), ("mic", "cable-play"));
+    assert!(app.healthy && app.status.is_empty());
+    assert_eq!(app.settings.input, "mic", "the first run adopts it");
+}
+
+#[test]
+fn another_microphone_stands_in_when_the_chosen_one_was_the_only_one() {
+    let s = Settings { input: "headset".into(), output: "cable-play".into(), ..demo::settings() };
+    let (mut app, _) = window(s, false, WIDTH);
+    unplug(&mut app, &["mic", "headset", "webcam"]);
+    wait(&mut app, 5);
+    assert_eq!(app.status, "No microphone found");
+    let opened = app.host.faults.opened.len();
+    app.host.faults.away = vec!["mic", "headset"];
+    wait(&mut app, 3);
+    assert_eq!(last_opened(&app), ("webcam", "cable-play"));
+    assert_eq!(app.host.faults.opened.len(), opened + 1);
+    assert_eq!(app.settings.input, "headset", "still the one to go back to");
+}
+
+#[test]
+fn opening_the_device_menu_right_after_a_replug_uses_the_mic_it_shows() {
+    let s = Settings { input: "headset".into(), output: "cable-play".into(), ..demo::settings() };
+    let (mut app, _) = window(s, false, WIDTH);
+    unplug(&mut app, &["headset"]);
+    wait(&mut app, 3);
+    assert_eq!(last_opened(&app), ("mic", "cable-play"));
+    app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);
+    app.draw(&Record::default());
+    // Back in before the next check, and the menu lists it as the one in use.
+    app.host.faults.away.clear();
+    let card = hit(&app, Hit::Pick(Pick::Mic));
+    let menu = app.down((card.l + 5.0, card.t + 5.0), false).expect("a menu");
+    assert_eq!(menu.checked.map(|i| menu.keys[i].as_str()), Some("headset"));
+    assert_eq!(last_opened(&app), ("headset", "cable-play"), "the menu says one thing and Goby uses another");
+    let opened = app.host.faults.opened.len();
+    app.menu_done(menu.pick, None);
+    app.down((card.l + 5.0, card.t + 5.0), false);
+    assert_eq!(app.host.faults.opened.len(), opened, "nothing changed, nothing is reopened");
+}
+
+#[test]
+fn losing_the_only_microphone_is_said_at_once_and_in_the_window_s_language() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.still = true;
+    app.shown = true;
+    unplug(&mut app, &["mic", "headset", "webcam"]);
+    for _ in 0..4 {
+        app.tick();
+    }
+    app.dirty = false;
+    app.host.clock += Duration::from_secs(2);
+    app.tick();
+    assert_eq!(app.status, "No microphone found");
+    assert!(app.dirty, "the window still says it is reconnecting");
+    app.menu_done(Some(Pick::Lang), Some("ru".into()));
+    assert_eq!(app.status, "Микрофон не найден");
+}
+
+#[test]
+fn a_program_is_not_shown_hearing_goby_once_the_cable_is_gone() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.shown = true;
+    app.down((app.lay.nav_programs.l + 5.0, app.lay.nav_programs.t + 5.0), false);
+    wait(&mut app, 3);
+    let drawn = |app: &mut App<DemoHost>| {
+        let g = Record::default();
+        app.draw(&g);
+        g.texts.take().into_iter().map(|(t, _)| t).collect::<Vec<_>>()
+    };
+    let live = tr!("programs.live");
+    assert!(drawn(&mut app).iter().any(|t| t == live), "CS2 is recording from Goby");
+    unplug(&mut app, &["cable-play"]);
+    wait(&mut app, 5);
+    assert!(app.cable.is_none());
+    assert!(!drawn(&mut app).iter().any(|t| t == live), "there is no Goby to hear");
+}
+
 #[test]
 fn the_scope_redraws_only_when_the_tone_would_change() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);

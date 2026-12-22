@@ -46,6 +46,23 @@ pub struct DemoHost {
     pub saves: Cell<u32>,
     autostart: bool,
     shown: Option<Params>,
+    #[cfg(test)]
+    pub faults: Faults,
+}
+
+/// What a test takes away from the sample system, and what it saw opened meanwhile.
+#[cfg(test)]
+#[derive(Default)]
+pub struct Faults {
+    /// Endpoints, by id, that are not plugged in.
+    pub away: Vec<&'static str>,
+    /// Why no device opens, while there is a reason.
+    pub refuse: Option<&'static str>,
+    /// The device in use has just gone.
+    pub lost: bool,
+    /// Whether anything is open, and each microphone and first output opened so far.
+    pub open: bool,
+    pub opened: Vec<(String, String)>,
 }
 
 impl Default for DemoHost {
@@ -64,6 +81,8 @@ impl Default for DemoHost {
             saves: Cell::new(0),
             autostart: false,
             shown: None,
+            #[cfg(test)]
+            faults: Faults::default(),
         }
     }
 }
@@ -125,8 +144,9 @@ impl Host for DemoHost {
         self.saves.set(self.saves.get() + 1);
     }
 
+    #[cfg_attr(not(test), allow(unused_mut))]
     fn devices(&mut self, capture: bool) -> Vec<Endpoint> {
-        if capture {
+        let mut all = if capture {
             vec![ep("mic", "Microphone"), ep("headset", "Headset Microphone"), ep("webcam", "Webcam Microphone")]
         } else {
             vec![
@@ -134,7 +154,10 @@ impl Host for DemoHost {
                 ep("speakers", "Speakers"),
                 ep("headphones", "Headphones"),
             ]
-        }
+        };
+        #[cfg(test)]
+        all.retain(|e| !self.faults.away.contains(&e.id.as_str()));
+        all
     }
 
     fn default_device(&mut self, capture: bool) -> Option<Endpoint> {
@@ -142,12 +165,26 @@ impl Host for DemoHost {
     }
 
     fn cable(&mut self) -> Option<(Endpoint, Endpoint)> {
+        #[cfg(test)]
+        if self.faults.away.contains(&CABLE_PLAY) {
+            return None;
+        }
         Some((ep(CABLE_PLAY, "Goby (VB-Audio Virtual Cable)"), ep("cable-record", "Goby Mic (VB-Audio Virtual Cable)")))
     }
 
     fn name_cable(&mut self, _: &Endpoint, _: &Endpoint) {}
 
-    fn start(&mut self, _: &str, _: bool, outputs: &[String]) -> Result<(), String> {
+    #[cfg_attr(not(test), allow(unused_variables))]
+    fn start(&mut self, mic: &str, _: bool, outputs: &[String]) -> Result<(), String> {
+        #[cfg(test)]
+        {
+            if let Some(why) = self.faults.refuse {
+                return Err(why.into());
+            }
+            self.faults.lost = false;
+            self.faults.open = true;
+            self.faults.opened.push((mic.into(), outputs[0].clone()));
+        }
         self.live = outputs.iter().any(|o| o != CABLE_PLAY);
         if !self.live {
             self.latency = LATENCY_MS;
@@ -157,14 +194,31 @@ impl Host for DemoHost {
 
     fn stop(&mut self) {
         self.live = false;
+        #[cfg(test)]
+        {
+            self.faults.lost = false;
+            self.faults.open = false;
+        }
     }
 
+    #[cfg(not(test))]
     fn running(&self) -> bool {
         true
     }
 
+    #[cfg(not(test))]
     fn failed(&self) -> bool {
         false
+    }
+
+    #[cfg(test)]
+    fn running(&self) -> bool {
+        self.faults.open
+    }
+
+    #[cfg(test)]
+    fn failed(&self) -> bool {
+        self.faults.lost
     }
 
     fn exclusive(&self) -> bool {

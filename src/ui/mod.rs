@@ -462,8 +462,24 @@ impl<H: Host> App<H> {
         self.output = first_present(&self.outputs, &[&self.settings.output, &open_out, &cable]);
     }
 
+    /// Re-reads the endpoints, and opens the devices in use again if they are now others: the
+    /// chosen one may have come back since, and the window must not show one while the voice
+    /// comes from another.
+    fn follow_devices(&mut self) {
+        let in_use = |app: &Self| {
+            let id = |list: &[Endpoint], at: usize| list.get(at).map(|e| e.id.clone());
+            (id(&app.inputs, app.input), id(&app.outputs, app.output))
+        };
+        let before = in_use(self);
+        self.refresh_devices();
+        if in_use(self) != before {
+            self.restart();
+        }
+    }
+
     /// Unplugging the chosen mic (or output) moves Goby to another one; this moves it back
-    /// once the chosen one is plugged in again. Only lists endpoints while that is pending.
+    /// once the chosen one is plugged in again. With no mic (or output) at all, the first one
+    /// to appear will do. Only lists endpoints while either is pending.
     fn rejoin_chosen_devices(&mut self) {
         if self.retry_at.is_some() {
             return;
@@ -473,9 +489,16 @@ impl<H: Host> App<H> {
         let away = |chosen: &str, open: Option<&Endpoint>| !chosen.is_empty() && !in_use(chosen, open);
         let mic_away = away(&self.settings.input, self.inputs.get(self.input));
         let out_away = away(&self.settings.output, self.outputs.get(self.output));
+        let (no_mic, no_out) = (self.inputs.is_empty(), self.outputs.is_empty());
         let host = &mut self.host;
-        let mut back = |capture: bool, id: &str| host.devices(capture).iter().any(|e| e.id == id);
-        if (mic_away && back(true, &self.settings.input)) || (out_away && back(false, &self.settings.output)) {
+        let mut back = |capture: bool, none: bool, id: &str| {
+            let found = host.devices(capture);
+            if none { !found.is_empty() } else { found.iter().any(|e| e.id == id) }
+        };
+        let mic_back = (mic_away || no_mic) && back(true, no_mic, &self.settings.input);
+        let out_back = (out_away || no_out) && back(false, no_out, &self.settings.output);
+        // With one side still missing there is nothing to open yet.
+        if (mic_back || out_back) && (mic_back || !no_mic) && (out_back || !no_out) {
             self.refresh_devices();
             self.restart();
         }
@@ -526,6 +549,9 @@ impl<H: Host> App<H> {
         // Without the cable there is nothing to pin to, and "" would match every program.
         let Some(record) = self.cable.as_ref().map(|(_, r)| r.id.clone()) else {
             let states = vec![AppState::Waiting; self.settings.routed.len()];
+            // Nor is any of them hearing Goby, or choosing another microphone over it.
+            self.app_live.clear();
+            self.app_elsewhere.clear();
             if offered != self.mic_apps || states != self.app_state {
                 self.dirty = true;
             }
@@ -571,14 +597,19 @@ impl<H: Host> App<H> {
         self.dirty = true;
     }
 
+    /// What there is to say while a side has no device at all.
+    fn missing(&self) -> &'static str {
+        if self.inputs.is_empty() { tr!("status.no_mic") } else { tr!("status.no_output") }
+    }
+
     fn restart(&mut self) {
         // Release the devices before opening them again.
         self.host.stop();
         self.retry_at = None;
         let (Some(mic), Some(out)) = (self.inputs.get(self.input), self.outputs.get(self.output)) else {
             self.healthy = false;
-            self.status =
-                if self.inputs.is_empty() { tr!("status.no_mic").into() } else { tr!("status.no_output").into() };
+            self.status = self.missing().into();
+            self.dirty = true;
             return;
         };
         // A device opened in place of an unplugged one is not a choice: the setting keeps
@@ -677,7 +708,7 @@ impl<H: Host> App<H> {
         }
         if self.recheck_at.is_some_and(|t| now >= t) {
             self.recheck_at = None;
-            self.refresh_devices();
+            self.follow_devices();
             self.dirty = true;
         }
         if self.retry_at.is_some_and(|t| now >= t) {
