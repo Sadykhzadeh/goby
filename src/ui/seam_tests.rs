@@ -7,12 +7,13 @@ use super::*;
 use crate::demo::{self, DemoHost};
 use crate::draw::Color;
 
-/// Keeps the text drawn and where, and counts the strokes; measures every character as 7 DIPs
-/// wide.
+/// Keeps the text drawn and where, and each stroke with its colour and the clip it was drawn
+/// under; measures every character as 7 DIPs wide.
 #[derive(Default)]
 struct Record {
     texts: RefCell<Vec<(String, R)>>,
-    strokes: Cell<u32>,
+    strokes: RefCell<Vec<(R, Color, Option<R>)>>,
+    clip: Cell<Option<R>>,
 }
 
 impl Canvas for Record {
@@ -20,8 +21,8 @@ impl Canvas for Record {
         96.0
     }
     fn fill(&self, _: R, _: f32, _: Color) {}
-    fn stroke(&self, _: R, _: f32, _: Color, _: f32) {
-        self.strokes.set(self.strokes.get() + 1);
+    fn stroke(&self, r: R, _: f32, c: Color, _: f32) {
+        self.strokes.borrow_mut().push((r, c, self.clip.get()));
     }
     fn circle(&self, _: f32, _: f32, _: f32, _: Color) {}
     fn line(&self, _: &[(f32, f32)], _: Color, _: f32) {}
@@ -35,8 +36,12 @@ impl Canvas for Record {
     fn picture(&self, _: &str, _: u32, _: &mut dyn FnMut() -> Option<Vec<u8>>, _: R) -> bool {
         false
     }
-    fn clip(&self, _: R) {}
-    fn unclip(&self) {}
+    fn clip(&self, r: R) {
+        assert!(self.clip.replace(Some(r)).is_none(), "the window never clips twice over");
+    }
+    fn unclip(&self) {
+        self.clip.set(None);
+    }
     fn shift(&self, _: f32, _: f32) {}
     fn unshift(&self) {}
 }
@@ -235,7 +240,7 @@ fn the_focus_ring_is_drawn_only_while_the_keyboard_is_in_use() {
     let strokes = |app: &mut App<DemoHost>| {
         let g = Record::default();
         app.draw(&g);
-        g.strokes.get()
+        g.strokes.take().len()
     };
     let idle = strokes(&mut app);
     app.key(Key::Tab);
@@ -322,6 +327,41 @@ fn tab_reaches_the_sliders_scrolled_out_of_the_settings_page() {
     let slider = hit(&app, Hit::Slider(Knob::Gate));
     let pane = app.lay.pane;
     assert!(slider.t >= pane.t && slider.b <= pane.b, "{slider:?} is outside {pane:?}");
+}
+
+#[test]
+fn the_focus_ring_stays_inside_its_pane_and_is_whole_at_the_edge() {
+    let ring = |app: &mut App<DemoHost>| {
+        let g = Record::default();
+        app.draw(&g);
+        let text = app.theme.text();
+        let found = g.strokes.borrow().iter().find(|(_, c, _)| *c == text).map(|(r, _, clip)| (*r, *clip));
+        found.expect("a ring")
+    };
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.still = true;
+    // The first tile sits in the corner of the gallery, and its ring lies just outside it.
+    app.down((app.lay.tabs.l + 10.0, app.lay.tabs.t + 10.0), false); // All
+    app.draw(&Record::default());
+    tab_to(&mut app, Hit::Gallery);
+    app.key(Key::Home);
+    app.tick();
+    let (r, clip) = ring(&mut app);
+    let clip = clip.expect("the gallery scrolls");
+    assert!(clip.l <= r.l && clip.t <= r.t, "{r:?} is cut off by {clip:?}");
+    // A focused row that the wheel took out of the pane does not leave its ring on the title.
+    app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);
+    app.draw(&Record::default());
+    tab_to(&mut app, Hit::Pick(Pick::Mic));
+    let (r, clip) = ring(&mut app);
+    let clip = clip.expect("the page scrolls");
+    assert!(clip.l <= r.l && clip.t <= r.t, "{r:?} is cut off by {clip:?}");
+    app.wheel((app.lay.pane.l + 5.0, app.lay.pane.t + 5.0), -1.0);
+    app.tick();
+    app.draw(&Record::default());
+    let (r, clip) = ring(&mut app);
+    assert!(r.t < app.lay.title.b, "scrolled up under the title");
+    assert!(clip.is_some_and(|c| c.t > app.lay.title.b), "{r:?} is drawn over the title");
 }
 
 #[test]

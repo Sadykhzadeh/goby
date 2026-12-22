@@ -5,6 +5,9 @@ use super::*;
 /// How far below a knob's top its slider is, under the title and the value.
 pub(super) const KNOB_TRACK: f32 = 48.0;
 
+/// How far the focus ring reaches past the control it is around.
+pub(super) const RING: f32 = 3.0;
+
 impl<H: Host> App<H> {
     pub(super) fn card(&self, g: &dyn Canvas, r: R, radius: f32, hovered: bool) {
         let th = &self.theme;
@@ -73,7 +76,7 @@ impl<H: Host> App<H> {
     /// The keyboard focus ring: a 2 DIP line just outside `r`, in the text colour so it shows
     /// on both themes.
     pub(super) fn focus_ring(&self, g: &dyn Canvas, r: R, radius: f32) {
-        g.stroke(r.inset(-3.0), radius + 3.0, self.theme.text(), 2.0);
+        g.stroke(r.inset(-RING), radius + RING, self.theme.text(), 2.0);
     }
 
     /// Rings the control the keyboard is on, while the keyboard is in use. The gallery rings
@@ -82,8 +85,15 @@ impl<H: Host> App<H> {
         if !self.keyboard || self.focus == Hit::Gallery {
             return;
         }
-        if let Some((r, _)) = self.stops.iter().find(|(_, h)| *h == self.focus) {
-            self.focus_ring(g, *r, 4.0);
+        let Some((r, _)) = self.stops.iter().find(|(_, h)| *h == self.focus) else { return };
+        // A row that scrolls takes its ring along, out of the pane with it.
+        let scrolls = self.page != Page::Voices && !matches!(self.focus, Hit::Nav(_));
+        if scrolls {
+            g.clip(self.lay.pane.inset(-RING));
+        }
+        self.focus_ring(g, *r, 4.0);
+        if scrolls {
+            g.unclip();
         }
     }
 
