@@ -439,6 +439,15 @@ test("a key the window has no use for goes on to the page", async () => {
   assert.deepEqual(press("Tab", { ctrlKey: true }), { key: undefined, prevented: false });
 });
 
+test("a browser shortcut with Ctrl, Alt or Cmd is not taken for a key of the window", async () => {
+  const { press } = await openWindow({ ui_key: 1 });
+  for (const held of ["ctrlKey", "altKey", "metaKey"]) {
+    for (const key of ["s", "ArrowLeft"]) {
+      assert.deepEqual(press(key, { [held]: true }), { key: undefined, prevented: false }, `${held} ${key}`);
+    }
+  }
+});
+
 test("the window forgets its place when the keyboard moves on, not when its tab is left or its menu opens", async () => {
   const { calls, canvas, document } = await openWindow();
   const blurred = () => {

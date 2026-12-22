@@ -409,7 +409,7 @@ export async function open(wasm) {
   canvas.addEventListener("keydown", e => {
     const back = e.key === "Tab" && e.shiftKey;
     const i = KEYS.indexOf(back ? "Shift+Tab" : e.key.length === 1 ? e.key.toLowerCase() : e.key);
-    if (i >= 0 && !e.ctrlKey && !e.altKey && x.ui_key(i)) {
+    if (i >= 0 && !e.ctrlKey && !e.altKey && !e.metaKey && x.ui_key(i)) {
       e.preventDefault();
       after();
     }
