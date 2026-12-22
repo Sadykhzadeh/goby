@@ -119,6 +119,59 @@ fn a_device_menu_chooses_by_key() {
     assert!(app.host.live, "speakers are heard");
 }
 
+/// Lets `secs` pass on the sample system's clock, half a second at a time.
+fn wait(app: &mut App<DemoHost>, secs: u64) {
+    for _ in 0..secs * 2 {
+        app.host.clock += Duration::from_millis(500);
+        app.tick();
+    }
+}
+
+/// Takes the microphone and output in use away and lets Windows say so.
+fn unplug(app: &mut App<DemoHost>, ids: &[&'static str]) {
+    app.host.faults.away.extend(ids);
+    app.host.faults.lost = true;
+    app.tick();
+}
+
+fn last_opened(app: &App<DemoHost>) -> (&str, &str) {
+    let (mic, out) = app.host.faults.opened.last().expect("something was opened");
+    (mic, out)
+}
+
+#[test]
+fn an_unplugged_mic_is_stood_in_for_and_taken_back_when_it_returns() {
+    let s = Settings { input: "headset".into(), output: "cable-play".into(), ..demo::settings() };
+    let (mut app, _) = window(s, false, WIDTH);
+    assert_eq!(last_opened(&app), ("headset", "cable-play"));
+    unplug(&mut app, &["headset"]);
+    assert!(!app.healthy && app.status == "Device lost, reconnecting…", "{:?}", app.status);
+    wait(&mut app, 3);
+    assert!(app.healthy);
+    assert_eq!(last_opened(&app), ("mic", "cable-play"), "Windows' default stands in");
+    assert_eq!(app.settings.input, "headset", "a stand-in is not a choice");
+    let opened = app.host.faults.opened.len();
+    wait(&mut app, 10);
+    assert_eq!(app.host.faults.opened.len(), opened, "nothing is reopened while it is away");
+    app.host.faults.away.clear();
+    wait(&mut app, 3);
+    assert_eq!(last_opened(&app), ("headset", "cable-play"), "taken back");
+}
+
+#[test]
+fn a_device_that_will_not_open_is_tried_again_until_it_does() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.host.faults.refuse = Some("The microphone is in use by another program");
+    app.host.faults.lost = true;
+    wait(&mut app, 7);
+    assert!(!app.healthy && app.status == "The microphone is in use by another program", "{:?}", app.status);
+    let opened = app.host.faults.opened.len();
+    app.host.faults.refuse = None;
+    wait(&mut app, 3);
+    assert!(app.healthy && app.status.is_empty());
+    assert_eq!(app.host.faults.opened.len(), opened + 1, "opened once, then left alone");
+}
+
 #[test]
 fn the_scope_redraws_only_when_the_tone_would_change() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
