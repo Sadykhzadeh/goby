@@ -462,6 +462,21 @@ impl<H: Host> App<H> {
         self.output = first_present(&self.outputs, &[&self.settings.output, &open_out, &cable]);
     }
 
+    /// Re-reads the endpoints, and opens the devices in use again if they are now others: the
+    /// chosen one may have come back since, and the window must not show one while the voice
+    /// comes from another.
+    fn follow_devices(&mut self) {
+        let in_use = |app: &Self| {
+            let id = |list: &[Endpoint], at: usize| list.get(at).map(|e| e.id.clone());
+            (id(&app.inputs, app.input), id(&app.outputs, app.output))
+        };
+        let before = in_use(self);
+        self.refresh_devices();
+        if in_use(self) != before {
+            self.restart();
+        }
+    }
+
     /// Unplugging the chosen mic (or output) moves Goby to another one; this moves it back
     /// once the chosen one is plugged in again. With no mic (or output) at all, the first one
     /// to appear will do. Only lists endpoints while either is pending.
@@ -684,7 +699,7 @@ impl<H: Host> App<H> {
         }
         if self.recheck_at.is_some_and(|t| now >= t) {
             self.recheck_at = None;
-            self.refresh_devices();
+            self.follow_devices();
             self.dirty = true;
         }
         if self.retry_at.is_some_and(|t| now >= t) {

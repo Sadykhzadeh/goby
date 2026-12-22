@@ -24,7 +24,7 @@ impl<H: Host> App<H> {
 
     /// The device menu under a picker card, keyed by endpoint id.
     fn device_popup(&mut self, pick: Pick) -> Option<Popup> {
-        self.refresh_devices();
+        self.follow_devices();
         let card = self.hits.iter().find(|(_, h)| *h == Hit::Pick(pick)).map(|(r, _)| *r)?;
         let (items, selected) =
             if pick == Pick::Mic { (&self.inputs, self.input) } else { (&self.outputs, self.output) };

@@ -204,6 +204,27 @@ fn another_microphone_stands_in_when_the_chosen_one_was_the_only_one() {
 }
 
 #[test]
+fn opening_the_device_menu_right_after_a_replug_uses_the_mic_it_shows() {
+    let s = Settings { input: "headset".into(), output: "cable-play".into(), ..demo::settings() };
+    let (mut app, _) = window(s, false, WIDTH);
+    unplug(&mut app, &["headset"]);
+    wait(&mut app, 3);
+    assert_eq!(last_opened(&app), ("mic", "cable-play"));
+    app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);
+    app.draw(&Record::default());
+    // Back in before the next check, and the menu lists it as the one in use.
+    app.host.faults.away.clear();
+    let card = hit(&app, Hit::Pick(Pick::Mic));
+    let menu = app.down((card.l + 5.0, card.t + 5.0), false).expect("a menu");
+    assert_eq!(menu.checked.map(|i| menu.keys[i].as_str()), Some("headset"));
+    assert_eq!(last_opened(&app), ("headset", "cable-play"), "the menu says one thing and Goby uses another");
+    let opened = app.host.faults.opened.len();
+    app.menu_done(menu.pick, None);
+    app.down((card.l + 5.0, card.t + 5.0), false);
+    assert_eq!(app.host.faults.opened.len(), opened, "nothing changed, nothing is reopened");
+}
+
+#[test]
 fn the_scope_redraws_only_when_the_tone_would_change() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     app.shown = true;
