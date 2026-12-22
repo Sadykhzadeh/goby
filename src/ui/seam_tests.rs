@@ -443,6 +443,38 @@ fn an_arrow_with_nowhere_to_go_leaves_the_voice_as_it_is() {
     }
 }
 
+/// A saved voice at the catalog's pitch and the same voice starred play the same once either is
+/// picked: the mix and the volume stay as they are set. Stepping used to land on the second and
+/// find itself on the first again.
+#[test]
+fn stepping_gets_past_a_favorite_that_plays_what_is_playing_already() {
+    let demon = || Preset { voice: "demon".into(), semitones: 0.0, dry_mix: 0.2, volume: 1.0 };
+    let saved = |presets: Vec<Preset>, starred: &[&str]| Settings {
+        voice: "demon".into(),
+        dry_mix: 0.2,
+        presets,
+        favorites: starred.iter().map(|s| s.to_string()).collect(),
+        ..demo::settings()
+    };
+    let robot = Fav::Voice(voices::index_of("robot").unwrap());
+    for settings in [saved(vec![demon()], &["demon", "robot"]), saved(vec![demon(), demon()], &["robot"])] {
+        let (mut app, _) = window(settings.clone(), false, WIDTH);
+        assert_eq!(app.current(), Fav::Preset(0));
+        app.hotkey(Hotkey::Next);
+        assert_eq!(app.current(), robot, "the hotkey is stuck");
+        app.hotkey(Hotkey::Next);
+        assert_eq!(app.current(), Fav::Preset(0), "round to the start");
+        app.hotkey(Hotkey::Previous);
+        assert_eq!(app.current(), robot);
+        let (mut app, _) = window(settings, false, WIDTH);
+        assert_eq!(app.shelf, Shelf::Favorites);
+        app.key(Key::Right);
+        assert_eq!(app.current(), robot, "the arrow is stuck");
+        app.key(Key::Left);
+        assert_eq!(app.current(), Fav::Preset(0));
+    }
+}
+
 #[test]
 fn a_voice_starred_twice_in_the_settings_file_is_listed_and_stepped_once() {
     let s = Settings {

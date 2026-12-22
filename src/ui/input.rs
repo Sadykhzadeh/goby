@@ -475,8 +475,9 @@ impl<H: Host> App<H> {
             (Key::Home, _) => 0,
             (Key::End, _) => last,
             (Key::Left | Key::Right | Key::Up | Key::Down, None) => 0,
-            (Key::Left, Some(p)) => p.saturating_sub(1),
-            (Key::Right, Some(p)) => (p + 1).min(last),
+            // Past the tiles that would change nothing: from one of those the way on is the same.
+            (Key::Left, Some(p)) => (0..p).rev().find(|n| !self.plays(list[*n])).unwrap_or(p),
+            (Key::Right, Some(p)) => (p + 1..=last).find(|n| !self.plays(list[*n])).unwrap_or(p),
             (Key::Up, Some(p)) => p.checked_sub(cols).unwrap_or(p),
             // From above the gap in a last row that is not full, to that row's last tile.
             (Key::Down, Some(p)) if p / cols < last / cols => (p + cols).min(last),
@@ -515,9 +516,16 @@ impl<H: Host> App<H> {
         if list.is_empty() {
             list = (1..voices::ALL.len()).map(Fav::Voice).collect();
         }
-        if let Some(f) = step_in(&list, Some(self.current()), step) {
-            self.choose(f, true);
+        // Past the ones that would change nothing: from one of those the next step is the same.
+        let mut at = self.current();
+        for _ in 0..list.len() {
+            let Some(f) = step_in(&list, Some(at), step) else { return };
+            at = f;
+            if !self.plays(f) {
+                break;
+            }
         }
+        self.choose(at, true);
     }
 }
 
