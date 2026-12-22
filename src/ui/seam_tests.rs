@@ -7,12 +7,13 @@ use super::*;
 use crate::demo::{self, DemoHost};
 use crate::draw::Color;
 
-/// Keeps the text drawn and where, and counts the strokes; measures every character as 7 DIPs
-/// wide.
+/// Keeps the text drawn and where, and each stroke with its colour and the clip it was drawn
+/// under; measures every character as 7 DIPs wide.
 #[derive(Default)]
 struct Record {
     texts: RefCell<Vec<(String, R)>>,
-    strokes: Cell<u32>,
+    strokes: RefCell<Vec<(R, Color, Option<R>)>>,
+    clip: Cell<Option<R>>,
 }
 
 impl Canvas for Record {
@@ -20,8 +21,8 @@ impl Canvas for Record {
         96.0
     }
     fn fill(&self, _: R, _: f32, _: Color) {}
-    fn stroke(&self, _: R, _: f32, _: Color, _: f32) {
-        self.strokes.set(self.strokes.get() + 1);
+    fn stroke(&self, r: R, _: f32, c: Color, _: f32) {
+        self.strokes.borrow_mut().push((r, c, self.clip.get()));
     }
     fn circle(&self, _: f32, _: f32, _: f32, _: Color) {}
     fn line(&self, _: &[(f32, f32)], _: Color, _: f32) {}
@@ -35,8 +36,12 @@ impl Canvas for Record {
     fn picture(&self, _: &str, _: u32, _: &mut dyn FnMut() -> Option<Vec<u8>>, _: R) -> bool {
         false
     }
-    fn clip(&self, _: R) {}
-    fn unclip(&self) {}
+    fn clip(&self, r: R) {
+        assert!(self.clip.replace(Some(r)).is_none(), "the window never clips twice over");
+    }
+    fn unclip(&self) {
+        self.clip.set(None);
+    }
     fn shift(&self, _: f32, _: f32) {}
     fn unshift(&self) {}
 }
@@ -181,6 +186,17 @@ fn slider_readouts_read_as_they_did_with_float_formatting() {
 }
 
 #[test]
+fn a_knob_a_little_below_zero_reads_plain_zero() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    for k in [Knob::Tone, Knob::Gain] {
+        app.set_knob(k, -0.3);
+        assert!(app.readout(k).starts_with("0 "), "{k:?} reads {:?}", app.readout(k));
+    }
+    let saved = app.settings.render();
+    assert!(!saved.contains("=-0\n"), "{saved}");
+}
+
+#[test]
 fn s_stars_and_unstars_the_chosen_voice_from_the_keyboard() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     let was = app.is_favorite(app.voice);
@@ -235,7 +251,7 @@ fn the_focus_ring_is_drawn_only_while_the_keyboard_is_in_use() {
     let strokes = |app: &mut App<DemoHost>| {
         let g = Record::default();
         app.draw(&g);
-        g.strokes.get()
+        g.strokes.take().len()
     };
     let idle = strokes(&mut app);
     app.key(Key::Tab);
@@ -273,6 +289,112 @@ fn enter_presses_the_focused_control_and_space_flips_a_focused_toggle() {
 }
 
 #[test]
+fn tab_goes_past_the_hint_that_nobody_hears_goby() {
+    let (mut app, _) = window(Settings { routed: Vec::new(), ..demo::settings() }, false, WIDTH);
+    assert!(app.hits.iter().filter(|(_, h)| *h == Hit::Nav(Page::Programs)).count() == 2, "the hint is clickable");
+    tab_to(&mut app, Hit::Toggle(Switch::Effect));
+    tab_to(&mut app, Hit::Gallery);
+}
+
+#[test]
+fn a_key_never_presses_a_control_of_the_page_just_left() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);
+    app.draw(&Record::default());
+    tab_to(&mut app, Hit::Toggle(Switch::Gate));
+    let before = app.settings.gate;
+    app.key(Key::Escape);
+    assert_eq!(app.page, Page::Voices);
+    app.draw(&Record::default());
+    assert!(matches!(app.key(Key::Space), KeyAction::Ignored));
+    assert_eq!(app.settings.gate, before, "Space flipped a switch that is not on screen");
+    // Going to a page from the rail keeps the keyboard on the rail.
+    tab_to(&mut app, Hit::Nav(Page::Programs));
+    app.key(Key::Enter);
+    app.draw(&Record::default());
+    assert_eq!(app.focus, Hit::Nav(Page::Programs));
+}
+
+#[test]
+fn tab_reaches_the_sliders_scrolled_out_of_the_settings_page() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.still = true;
+    app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);
+    app.advanced = true;
+    app.draw(&Record::default());
+    let mut seen = Vec::new();
+    for _ in 0..app.stops.len() + 4 {
+        app.key(Key::Tab);
+        app.tick();
+        app.draw(&Record::default());
+        seen.push(app.focus);
+    }
+    for k in [Knob::Mix, Knob::Gain, Knob::Gate] {
+        assert!(seen.contains(&Hit::Slider(k)), "{k:?} was passed over: {seen:?}");
+    }
+    tab_to(&mut app, Hit::Slider(Knob::Gate));
+    app.tick();
+    app.draw(&Record::default());
+    let slider = hit(&app, Hit::Slider(Knob::Gate));
+    let pane = app.lay.pane;
+    assert!(slider.t >= pane.t && slider.b <= pane.b, "{slider:?} is outside {pane:?}");
+}
+
+#[test]
+fn the_focus_ring_stays_inside_its_pane_and_is_whole_at_the_edge() {
+    let ring = |app: &mut App<DemoHost>| {
+        let g = Record::default();
+        app.draw(&g);
+        let text = app.theme.text();
+        let found = g.strokes.borrow().iter().find(|(_, c, _)| *c == text).map(|(r, _, clip)| (*r, *clip));
+        found.expect("a ring")
+    };
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.still = true;
+    // The first tile sits in the corner of the gallery, and its ring lies just outside it.
+    app.down((app.lay.tabs.l + 10.0, app.lay.tabs.t + 10.0), false); // All
+    app.draw(&Record::default());
+    tab_to(&mut app, Hit::Gallery);
+    app.key(Key::Home);
+    app.tick();
+    let (r, clip) = ring(&mut app);
+    let clip = clip.expect("the gallery scrolls");
+    assert!(clip.l <= r.l && clip.t <= r.t, "{r:?} is cut off by {clip:?}");
+    // A focused row that the wheel took out of the pane does not leave its ring on the title.
+    app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);
+    app.draw(&Record::default());
+    tab_to(&mut app, Hit::Pick(Pick::Mic));
+    let (r, clip) = ring(&mut app);
+    let clip = clip.expect("the page scrolls");
+    assert!(clip.l <= r.l && clip.t <= r.t, "{r:?} is cut off by {clip:?}");
+    app.wheel((app.lay.pane.l + 5.0, app.lay.pane.t + 5.0), -1.0);
+    app.tick();
+    app.draw(&Record::default());
+    let (r, clip) = ring(&mut app);
+    assert!(r.t < app.lay.title.b, "scrolled up under the title");
+    assert!(clip.is_some_and(|c| c.t > app.lay.title.b), "{r:?} is drawn over the title");
+}
+
+#[test]
+fn a_press_on_the_title_never_reaches_a_slider_scrolled_under_it() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.still = true;
+    app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);
+    app.advanced = true;
+    app.draw(&Record::default());
+    // Scroll until only the lower edge of the gain card is left in the pane.
+    let pane = app.lay.pane;
+    let slider = app.stops.iter().find(|(_, h)| *h == Hit::Slider(Knob::Gain)).map(|(r, _)| *r).unwrap();
+    let to = slider.b + 4.0 - pane.t;
+    app.settings_scroll = Anim { value: to, target: to };
+    app.draw(&Record::default());
+    let gain = app.settings.mic_gain_db;
+    app.down((pane.l + pane.w() * 0.9, pane.t - 10.0), false);
+    app.up();
+    assert_eq!(app.settings.mic_gain_db, gain, "the press went to a slider that is not visible");
+}
+
+#[test]
 fn a_device_menu_opens_from_the_keyboard_and_chooses_by_key() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     app.down((app.lay.nav_settings.l + 5.0, app.lay.nav_settings.t + 5.0), false);
@@ -298,6 +420,70 @@ fn the_arrows_move_a_focused_slider_one_step_and_leave_the_gallery_alone() {
     app.key(Key::Left);
     assert!((app.settings.volume - (before - step)).abs() < 1e-4, "two steps down from there");
     assert_eq!(app.voice, voice, "the arrows went to the slider, not the gallery");
+}
+
+#[test]
+fn the_arrows_start_at_the_first_tile_when_the_chosen_voice_is_on_another_shelf() {
+    let robot = voices::index_of("robot").unwrap();
+    let (mut app, _) = window(Settings { voice: "robot".into(), ..demo::settings() }, false, WIDTH);
+    app.shelf = Shelf::Group(Category::Creatures);
+    let first = app.filtered()[0];
+    assert!(!app.filtered().contains(&Fav::Voice(robot)));
+    app.key(Key::Right);
+    assert_eq!(app.current(), first, "Right went past the first tile");
+}
+
+#[test]
+fn an_arrow_with_nowhere_to_go_leaves_the_voice_as_it_is() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.shelf = Shelf::All;
+    let (cols, len) = (app.lay.cols, voices::ALL.len());
+    // From the top row up, from the first tile left, from the last row down, from the last tile right.
+    let last_row = (len - 1) / cols * cols;
+    for (at, key) in [(cols - 1, Key::Up), (0, Key::Left), (last_row, Key::Down), (len - 1, Key::Right)] {
+        app.choose(Fav::Voice(at), false);
+        app.set_knob(Knob::Tone, 3.0);
+        assert!(matches!(app.key(key), KeyAction::Handled), "the page around the window must not scroll");
+        assert_eq!((app.voice, app.settings.semitones), (at, 3.0), "{key:?} from tile {at}");
+    }
+    // A last row that is not full still has a tile for whoever comes from above its gap.
+    if len % cols != 0 {
+        app.choose(Fav::Voice(last_row - 1), false);
+        app.key(Key::Down);
+        assert_eq!(app.voice, len - 1);
+    }
+}
+
+/// A saved voice at the catalog's pitch and the same voice starred play the same once either is
+/// picked: the mix and the volume stay as they are set. Stepping used to land on the second and
+/// find itself on the first again.
+#[test]
+fn stepping_gets_past_a_favorite_that_plays_what_is_playing_already() {
+    let demon = || Preset { voice: "demon".into(), semitones: 0.0, dry_mix: 0.2, volume: 1.0 };
+    let saved = |presets: Vec<Preset>, starred: &[&str]| Settings {
+        voice: "demon".into(),
+        dry_mix: 0.2,
+        presets,
+        favorites: starred.iter().map(|s| s.to_string()).collect(),
+        ..demo::settings()
+    };
+    let robot = Fav::Voice(voices::index_of("robot").unwrap());
+    for settings in [saved(vec![demon()], &["demon", "robot"]), saved(vec![demon(), demon()], &["robot"])] {
+        let (mut app, _) = window(settings.clone(), false, WIDTH);
+        assert_eq!(app.current(), Fav::Preset(0));
+        app.hotkey(Hotkey::Next);
+        assert_eq!(app.current(), robot, "the hotkey is stuck");
+        app.hotkey(Hotkey::Next);
+        assert_eq!(app.current(), Fav::Preset(0), "round to the start");
+        app.hotkey(Hotkey::Previous);
+        assert_eq!(app.current(), robot);
+        let (mut app, _) = window(settings, false, WIDTH);
+        assert_eq!(app.shelf, Shelf::Favorites);
+        app.key(Key::Right);
+        assert_eq!(app.current(), robot, "the arrow is stuck");
+        app.key(Key::Left);
+        assert_eq!(app.current(), Fav::Preset(0));
+    }
 }
 
 #[test]

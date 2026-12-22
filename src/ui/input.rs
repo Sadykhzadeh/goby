@@ -282,6 +282,10 @@ impl<H: Host> App<H> {
             }
             self.hits.clear();
             self.hover = Hit::None;
+            // The control the keyboard was on went with the page; only the rail stays.
+            if !matches!(self.focus, Hit::Nav(_)) {
+                self.focus = Hit::None;
+            }
         }
         self.dirty = true;
     }
@@ -305,7 +309,9 @@ impl<H: Host> App<H> {
         // The rail is beside the pages, never scrolled; the rows of a page may be.
         let at = self.stops.iter().find(|(_, h)| *h == next).map(|(r, _)| *r);
         if let (Some(r), false) = (at, matches!(next, Hit::Nav(_))) {
-            self.reveal(r);
+            // A slider is brought in with its whole card: the title and the value are above it.
+            let slider = matches!(next, Hit::Slider(_));
+            self.reveal(if slider { R { t: r.t - controls::KNOB_TRACK, b: r.b + 12.0, ..r } } else { r });
         }
     }
 
@@ -463,17 +469,25 @@ impl<H: Host> App<H> {
         if list.is_empty() {
             return KeyAction::Ignored;
         }
-        let pos = list.iter().position(|f| self.is_chosen(*f)).unwrap_or(0);
-        let next = match key {
-            Key::Left => pos.saturating_sub(1),
-            Key::Right => (pos + 1).min(list.len() - 1),
-            Key::Up => pos.saturating_sub(self.lay.cols),
-            Key::Down => (pos + self.lay.cols).min(list.len() - 1),
-            Key::Home => 0,
-            Key::End => list.len() - 1,
+        let (cols, last) = (self.lay.cols, list.len() - 1);
+        let pos = list.iter().position(|f| self.is_chosen(*f));
+        let next = match (key, pos) {
+            (Key::Home, _) => 0,
+            (Key::End, _) => last,
+            (Key::Left | Key::Right | Key::Up | Key::Down, None) => 0,
+            // Past the tiles that would change nothing: from one of those the way on is the same.
+            (Key::Left, Some(p)) => (0..p).rev().find(|n| !self.plays(list[*n])).unwrap_or(p),
+            (Key::Right, Some(p)) => (p + 1..=last).find(|n| !self.plays(list[*n])).unwrap_or(p),
+            (Key::Up, Some(p)) => p.checked_sub(cols).unwrap_or(p),
+            // From above the gap in a last row that is not full, to that row's last tile.
+            (Key::Down, Some(p)) if p / cols < last / cols => (p + cols).min(last),
+            (Key::Down, Some(p)) => p,
             _ => return KeyAction::Ignored,
         };
-        self.choose(list[next], false);
+        // Picking a voice puts its pitch back; an arrow that has nowhere to go must not.
+        if Some(next) != pos {
+            self.choose(list[next], false);
+        }
         // Keep the selection in view.
         let row = (next / self.lay.cols) as f32 * (TILE_H + TILE_GAP);
         let a = &mut self.gallery_scroll;
@@ -502,9 +516,16 @@ impl<H: Host> App<H> {
         if list.is_empty() {
             list = (1..voices::ALL.len()).map(Fav::Voice).collect();
         }
-        if let Some(f) = step_in(&list, Some(self.current()), step) {
-            self.choose(f, true);
+        // Past the ones that would change nothing: from one of those the next step is the same.
+        let mut at = self.current();
+        for _ in 0..list.len() {
+            let Some(f) = step_in(&list, Some(at), step) else { return };
+            at = f;
+            if !self.plays(f) {
+                break;
+            }
         }
+        self.choose(at, true);
     }
 }
 

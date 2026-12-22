@@ -240,8 +240,9 @@ impl<H: Host> App<H> {
         let line_r = R::new(r.l + 20.0, r.t + 40.0, text_w(420.0), 18.0);
         g.text(&line, Font::Caption, line_r, Align::Start, color);
         if unheard {
+            // Not a stop for Tab: the rail's own item goes to the same page, and with one
+            // control listed twice Tab would go back to the first and round again.
             self.hits.push((line_r, Hit::Nav(Page::Programs)));
-            self.stops.push((line_r, Hit::Nav(Page::Programs)));
         }
 
         match aside {
@@ -325,6 +326,7 @@ impl<H: Host> App<H> {
         self.gallery_scroll.target = self.gallery_scroll.target.min(self.gallery_max);
         let scroll = self.gallery_scroll.value.min(self.gallery_max);
 
+        let mut ring = None;
         g.clip(self.lay.gallery);
         if !list.is_empty() {
             self.stops.push((self.lay.gallery, Hit::Gallery));
@@ -350,7 +352,7 @@ impl<H: Host> App<H> {
             if selected {
                 g.stroke(r, 4.0, th.accent(), 2.0);
                 if self.keyboard && self.focus == Hit::Gallery {
-                    self.focus_ring(g, r, 4.0);
+                    ring = Some(r);
                 }
             } else {
                 g.stroke(r, 4.0, th.card_stroke(), 1.0);
@@ -409,6 +411,12 @@ impl<H: Host> App<H> {
             g.text(second, Font::Body, R::new(l, t + 26.0, w, 22.0), Align::Start, th.text_secondary());
         }
         g.unclip();
+        // Around the tile, so it needs room past the gallery's own edge.
+        if let Some(r) = ring {
+            g.clip(self.lay.gallery.inset(-controls::RING));
+            self.focus_ring(g, r, 4.0);
+            g.unclip();
+        }
         self.scrollbar(g, self.lay.gallery, scroll, self.gallery_max, Pane::Gallery);
     }
 
