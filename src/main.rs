@@ -14,6 +14,8 @@ mod install;
 mod lang;
 mod manifest;
 mod policy;
+mod reach;
+mod recent;
 mod settings;
 mod theme;
 mod tray;
