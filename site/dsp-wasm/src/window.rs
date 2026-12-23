@@ -258,9 +258,17 @@ pub extern "C" fn ui_hotkey(k: u32) -> bool {
 /// Hear yourself on or off, from the page's own button.
 #[unsafe(no_mangle)]
 pub extern "C" fn ui_monitor(on: bool) {
-    let a = app();
+    monitor(app(), on);
+}
+
+fn monitor(a: &mut App<DemoHost>, on: bool) {
     if a.is_on(Switch::Monitor) != on {
         a.flip(Switch::Monitor);
+    }
+    // With Output on the speakers the voice is heard without the switch, but the page's button
+    // has to stop the microphone all the same.
+    if !on {
+        a.host.live = false;
     }
 }
 
@@ -303,4 +311,27 @@ pub extern "C" fn ui_scope_len() -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn ui_latency(ms: f32) {
     app().host.latency = ms;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Settings;
+
+    fn window(settings: Settings) -> App<DemoHost> {
+        App::new(DemoHost::default(), settings, Theme::new(true, [0xFFB900; 7]), 96.0)
+    }
+
+    #[test]
+    fn the_pages_button_starts_and_stops_the_voice_wherever_it_is_sent() {
+        for output in ["", "speakers"] {
+            let mut a = window(Settings { output: output.into(), ..demo::settings() });
+            for _ in 0..2 {
+                monitor(&mut a, true);
+                assert!(a.host.live, "{output:?}");
+                monitor(&mut a, false);
+                assert!(!a.host.live, "{output:?} keeps the microphone on");
+            }
+        }
+    }
 }
