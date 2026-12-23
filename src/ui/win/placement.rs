@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::Win;
-use crate::reach::{grab_area, reachable};
+use crate::reach::{fit, grab_area, reachable};
 use crate::settings::Placement;
 
 /// Window placements count from the primary monitor's work area, not from the screen's corner.
@@ -32,21 +32,24 @@ fn current(hwnd: HWND) -> Option<Placement> {
     Some(Placement { x: r.left + ox, y: r.top + oy, w: r.right - r.left, h: r.bottom - r.top, maximized })
 }
 
-/// Puts the still hidden window at `p` and says whether it did. It stays hidden, and
-/// maximising is left to the first show: setting a maximised placement would show it now.
-pub(super) fn restore(hwnd: HWND, p: &Placement) -> bool {
-    let (l, t, r, b) = grab_area(p);
+/// Puts the still hidden window at `p`, or as near as the monitor there has room for, and says
+/// where that is. It stays hidden, and maximising is left to the first show: setting a
+/// maximised placement would show it now.
+pub(super) fn restore(hwnd: HWND, p: Placement) -> Option<Placement> {
+    let (l, t, r, b) = grab_area(&p);
     let grab = RECT { left: l, top: t, right: r, bottom: b };
     unsafe {
         let monitor = MonitorFromRect(&grab, MONITOR_DEFAULTTONULL);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         if monitor.is_invalid() || !GetMonitorInfoW(monitor, &mut info).as_bool() {
-            return false;
+            return None;
         }
         let w = info.rcWork;
-        if !reachable(p, &[(w.left, w.top, w.right, w.bottom)]) {
-            return false;
+        let work = (w.left, w.top, w.right, w.bottom);
+        if !reachable(&p, &[work]) {
+            return None;
         }
+        let p = fit(p, work);
         let (ox, oy) = origin();
         let wp = WINDOWPLACEMENT {
             length: size_of::<WINDOWPLACEMENT>() as u32,
@@ -56,7 +59,7 @@ pub(super) fn restore(hwnd: HWND, p: &Placement) -> bool {
             rcNormalPosition: RECT { left: p.x - ox, top: p.y - oy, right: p.x - ox + p.w, bottom: p.y - oy + p.h },
             ..Default::default()
         };
-        SetWindowPlacement(hwnd, &wp).is_ok()
+        SetWindowPlacement(hwnd, &wp).is_ok().then_some(p)
     }
 }
 

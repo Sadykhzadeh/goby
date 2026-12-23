@@ -27,6 +27,22 @@ pub fn reachable(p: &Placement, work: &[Rect]) -> bool {
     work.iter().any(|&(wl, wt, wr, wb)| r.min(wr) - l.max(wl) >= GRAB_W && b.min(wb) - t.max(wt) >= GRAB_H)
 }
 
+/// How much larger than the work area a window that fills it can be: Windows counts the
+/// invisible borders it is resized by, some 8 pixels a side and more on a dense screen.
+const BORDERS: i32 = 40;
+
+/// The window at `p` made to fit the work area it opens on: along a side where it is larger,
+/// as after closing it on a bigger monitor, it fills the work area. Anything else stays as it
+/// was, even partly off the screen.
+pub fn fit(p: Placement, work: Rect) -> Placement {
+    let side = |at: i32, len: i32, from: i32, to: i32| {
+        if len > (to - from).saturating_add(BORDERS) { (from, to - from) } else { (at, len) }
+    };
+    let (l, t, r, b) = work;
+    let ((x, w), (y, h)) = (side(p.x, p.w, l, r), side(p.y, p.h, t, b));
+    Placement { x, y, w, h, ..p }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,6 +58,30 @@ mod tests {
     fn a_window_on_screen_is_reachable() {
         assert!(reachable(&at(100, 100, 1000, 720), &[PRIMARY]));
         assert!(reachable(&at(0, 0, 1920, 1040), &[PRIMARY]));
+    }
+
+    #[test]
+    fn a_window_from_a_larger_monitor_opens_inside_the_one_that_is_left() {
+        // From a 4K monitor to a laptop: the title bar can be reached, the bottom could not.
+        let big = at(200, 100, 3000, 1800);
+        assert!(reachable(&big, &[PRIMARY]));
+        assert_eq!(fit(big, PRIMARY), at(0, 0, 1920, 1040));
+        assert_eq!(fit(at(-1700, 50, 900, 1500), LEFT), at(-1700, 0, 900, 1040), "too tall only");
+        assert_eq!(fit(at(-1700, 50, 2500, 700), LEFT), at(-1920, 50, 1920, 700), "too wide only");
+        let maximized = Placement { maximized: true, ..big };
+        assert!(fit(maximized, PRIMARY).maximized);
+        assert_eq!(fit(at(0, 0, i32::MAX, i32::MAX), PRIMARY), at(0, 0, 1920, 1040));
+    }
+
+    #[test]
+    fn a_window_that_fits_opens_where_it_was_left() {
+        for p in [
+            at(100, 100, 1000, 720),
+            at(1500, 700, 1000, 720),
+            at(-7, 0, 1934, 1047), // the whole work area, with the borders it is resized by
+        ] {
+            assert_eq!(fit(p, PRIMARY), p);
+        }
     }
 
     #[test]

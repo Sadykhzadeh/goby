@@ -630,7 +630,7 @@ pub fn run(hidden: bool) -> Result<()> {
         // Where it was closed, if that place is still on a monitor; else fit the monitor it
         // landed on: its DPI, and its work area on small laptops.
         let settings = Settings::load();
-        let saved = settings.window.filter(|p| placement::restore(hwnd, p));
+        let saved = settings.window.and_then(|p| placement::restore(hwnd, p));
         let dpi = GetDpiForWindow(hwnd);
         let (mut w, mut h) = window_size(WIDTH, HEIGHT, dpi, style);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
