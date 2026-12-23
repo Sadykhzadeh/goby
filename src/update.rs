@@ -191,8 +191,8 @@ pub fn download(m: &Manifest) -> Option<(String, File)> {
     let dir = format!("{}\\update", crate::settings::Settings::dir()?);
     files::create_dirs(&dir).ok()?;
     let path = format!("{dir}\\goby-{}.exe", show(m.version));
-    let deadline = Instant::now() + DOWNLOAD_WITHIN;
-    let body = m.first_right(|url| get(url, m.size, deadline), sha256)?;
+    // The limit is each host's own, so one that hangs leaves the next its full time.
+    let body = m.first_right(|url| get(url, m.size, Instant::now() + DOWNLOAD_WITHIN), sha256)?;
     if !files::write(&path, &body) {
         return None;
     }
