@@ -22,7 +22,7 @@ use windows::core::{BOOL, GUID, HSTRING, Interface, PCWSTR, Result, w};
 
 use crate::files::{self, parent};
 use crate::lang::{self, tr, trf};
-use crate::startup::{approved, autostart_command};
+use crate::startup::{approved, autostart_command, starts};
 use crate::{apps, engine, policy, settings::Settings};
 
 const UNINSTALL_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Goby");
@@ -170,9 +170,18 @@ fn read_value(key: PCWSTR, name: PCWSTR) -> Option<Vec<u8>> {
     }
 }
 
-/// Whether Windows starts Goby at sign-in.
+/// The text of a REG_SZ value's bytes, without the NUL at its end.
+fn reg_text(data: &[u8]) -> String {
+    let wide: Vec<u16> = data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+    let end = wide.iter().position(|c| *c == 0).unwrap_or(wide.len());
+    String::from_utf16_lossy(&wide[..end])
+}
+
+/// Whether Windows starts this copy of Goby at sign-in.
 pub fn starts_with_windows() -> bool {
-    read_value(RUN_KEY, w!("Goby")).is_some() && read_value(APPROVED_KEY, w!("Goby")).is_none_or(|s| approved(&s))
+    let Some(exe) = files::current_exe() else { return false };
+    read_value(RUN_KEY, w!("Goby")).is_some_and(|c| starts(&reg_text(&c), &exe))
+        && read_value(APPROVED_KEY, w!("Goby")).is_none_or(|s| approved(&s))
 }
 
 pub fn set_start_with_windows(on: bool) {
@@ -516,6 +525,14 @@ mod tests {
         );
         assert!(get("QuietUninstallString").unwrap().ends_with("--uninstall --quiet"));
         assert_eq!(entry.iter().find(|(n, _, _)| *n == "EstimatedSize").map(|e| e.2), Some(460));
+    }
+
+    #[test]
+    fn registry_text_ends_at_its_nul() {
+        let bytes = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        assert_eq!(reg_text(&bytes("D:\\Гоби\0")), "D:\\Гоби");
+        assert_eq!(reg_text(&bytes("no nul")), "no nul");
+        assert_eq!(reg_text(&[]), "");
     }
 
     #[test]
