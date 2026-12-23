@@ -721,7 +721,8 @@ test("the window forgets its place when the keyboard moves on, not when its tab 
 });
 
 // The window with "Hear myself" in the wasm's place: what the page asks for is what it wants.
-async function openLive() {
+// `screen` stands in for the browser's own values, as in openWindow.
+async function openLive(screen) {
   let hears = false;
   const starts = [];
   const opened = await openWindow(
@@ -731,6 +732,7 @@ async function openLive() {
       starts.push(started);
       return started;
     },
+    screen,
   );
   const settle = () => new Promise(done => setImmediate(done));
   const toggle = async () => {
@@ -762,6 +764,19 @@ test("the page says so when the microphone goes away, and the next press starts 
   // The old microphone has no say over the new one.
   starts[0].ended("lost");
   assert.match(shown()[1], /^Listening/);
+});
+
+test("a browser that has no audio to give leaves the button off and says why", async () => {
+  const { toggle, shown, hears } = await openLive({
+    AudioContext: class {
+      constructor() {
+        throw new Error("no audio device");
+      }
+    },
+  });
+  await toggle();
+  assert.deepEqual(shown(), ["Try it with your microphone", "The voices could not start here: no audio device"]);
+  assert.equal(hears(), false);
 });
 
 test("the hero's pause control holds the voices, and a second press turns them again", () => {

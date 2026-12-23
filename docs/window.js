@@ -241,9 +241,10 @@ async function begin() {
   audio?.stop();
   audio = null;
   if (!window.AudioWorkletNode || (source === "mic" && !navigator.mediaDevices?.getUserMedia)) return failed(T.unsupported);
-  const ac = new AudioContext({ latencyHint: "interactive" });
   note.textContent = source === "mic" ? T.asking : T["sample.note"];
+  let ac;
   try {
+    ac = new AudioContext({ latencyHint: "interactive" });
     const { start } = await import("./live.js");
     const started = await start(ac, bytes, source === "sample" ? sampleBuf : null, why => mine === run && failed(T[why]));
     if (mine !== run) return started.stop();
@@ -252,7 +253,7 @@ async function begin() {
     after();
     note.textContent = source === "mic" ? T.listening : T["sample.note"];
   } catch (err) {
-    ac.close();
+    ac?.close();
     if (mine !== run) return;
     failed(err?.name === "NotAllowedError" ? T.denied
       : err?.name === "NotFoundError" ? T.nomic
