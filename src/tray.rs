@@ -3,7 +3,8 @@
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR};
@@ -19,6 +20,9 @@ pub const SELECT: u32 = NIN_SELECT;
 pub const KEY_SELECT: u32 = NIN_SELECT | NINF_KEY;
 /// The middle button released over the icon; it switches the effect like the hotkey.
 pub const MIDDLE_CLICK: u32 = WM_MBUTTONUP;
+
+/// A click on a notification of the icon's.
+pub const NOTE_CLICK: u32 = NIN_BALLOONUSERCLICK;
 
 const ID: u32 = 1;
 
@@ -85,6 +89,16 @@ pub fn remove(hwnd: HWND) {
     }
 }
 
+/// Asks a Goby that is already running to show its window, as a click on its icon does. It
+/// knows best how: a maximised window restored from here would shrink.
+pub fn show_running(hwnd: HWND) {
+    unsafe {
+        // The start that led here may take the foreground; let the running one take it instead.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let _ = PostMessageW(Some(hwnd), WM_TRAY, WPARAM(0), LPARAM(SELECT as isize));
+    }
+}
+
 /// The icon's event, from the `lParam` of a [`WM_TRAY`] message.
 pub fn event(lp: LPARAM) -> u32 {
     (lp.0 & 0xffff) as u32
@@ -93,6 +107,12 @@ pub fn event(lp: LPARAM) -> u32 {
 /// Where the event happened, in screen pixels, from its `wParam`.
 pub fn anchor(wp: WPARAM) -> POINT {
     POINT { x: (wp.0 & 0xffff) as i16 as i32, y: ((wp.0 >> 16) & 0xffff) as i16 as i32 }
+}
+
+/// A menu item's text as it reads: a menu takes a lone `&` for the mark of an access key and
+/// underlines the letter after it, so the headphones of "Bowers & Wilkins" lost theirs.
+pub fn menu_text(label: &str) -> HSTRING {
+    HSTRING::from(label.replace('&', "&&"))
 }
 
 /// Shows the menu and returns the index of the chosen item. It runs a modal loop that
@@ -107,7 +127,7 @@ pub fn menu(hwnd: HWND, at: POINT, items: &[Item]) -> Option<usize> {
                 }
                 Some(label) => {
                     let flags = if item.checked { MF_STRING | MF_CHECKED } else { MF_STRING };
-                    let _ = AppendMenuW(menu, flags, i + 1, &HSTRING::from(label.as_str()));
+                    let _ = AppendMenuW(menu, flags, i + 1, &menu_text(label));
                     if item.default {
                         let _ = SetMenuDefaultItem(menu, (i + 1) as u32, 0);
                     }
@@ -141,12 +161,19 @@ mod tests {
     }
 
     #[test]
+    fn an_ampersand_in_a_device_name_is_doubled_for_the_menu() {
+        assert_eq!(menu_text("Headset (Bang & Olufsen)").to_string(), "Headset (Bang && Olufsen)");
+        assert_eq!(menu_text("Speakers").to_string(), "Speakers");
+    }
+
+    #[test]
     fn the_events_are_told_apart_from_the_icon_id_beside_them() {
         // Version 4 puts the event in the low word and the icon's id in the high word.
         let lp = |event: u32| LPARAM(((ID << 16) | event) as isize);
         assert_eq!(event(lp(WM_MBUTTONUP)), MIDDLE_CLICK);
         assert_eq!(event(lp(NIN_SELECT)), SELECT);
         assert_eq!(event(lp(NIN_SELECT | NINF_KEY)), KEY_SELECT);
+        assert_eq!(event(lp(NIN_BALLOONUSERCLICK)), NOTE_CLICK);
         assert_eq!(event(lp(WM_CONTEXTMENU)), WM_CONTEXTMENU);
         assert_ne!(event(lp(WM_MBUTTONDOWN)), MIDDLE_CLICK, "only the release counts, once");
         assert_ne!(MIDDLE_CLICK, SELECT);

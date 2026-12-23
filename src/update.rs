@@ -15,8 +15,8 @@ use windows::Win32::Security::Cryptography::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::files::{self, File};
-use crate::manifest::{MAX_MANIFEST, current, parse};
-pub use crate::manifest::{Manifest, show};
+pub use crate::manifest::{Checked, Manifest, show};
+use crate::manifest::{MAX_MANIFEST, current, parse, weigh};
 use std::time::{Duration, Instant};
 
 /// The public half of the release key, X then Y. The private half is kept encrypted with
@@ -180,8 +180,8 @@ fn fetch(source: &str) -> Option<Manifest> {
 
 /// The newest verified release on either host, when it is newer than this one. A host
 /// offering an older version, as one replaying an old manifest would, is ignored.
-pub fn check() -> Option<Manifest> {
-    crate::manifest::newest(SOURCES.iter().filter_map(|s| fetch(s)), current())
+pub fn check() -> Checked {
+    weigh(SOURCES.iter().map(|s| fetch(s)), current())
 }
 
 /// Downloads the release, checks its size and SHA-256 against the signed manifest, and
@@ -191,9 +191,9 @@ pub fn download(m: &Manifest) -> Option<(String, File)> {
     let dir = format!("{}\\update", crate::settings::Settings::dir()?);
     files::create_dirs(&dir).ok()?;
     let path = format!("{dir}\\goby-{}.exe", show(m.version));
-    let deadline = Instant::now() + DOWNLOAD_WITHIN;
-    let body = m.urls.iter().find_map(|url| get(url, m.size, deadline).filter(|b| b.len() as u64 == m.size))?;
-    if sha256(&body) != Some(m.sha256) || !files::write(&path, &body) {
+    // The limit is each host's own, so one that hangs leaves the next its full time.
+    let body = m.first_right(|url| get(url, m.size, Instant::now() + DOWNLOAD_WITHIN), sha256)?;
+    if !files::write(&path, &body) {
         return None;
     }
     let file = File::locked(&path)?;
