@@ -324,8 +324,11 @@ fn point(lp: LPARAM, dpi: f32) -> (f32, f32) {
     (x * 96.0 / dpi, y * 96.0 / dpi)
 }
 
-fn key_of(vk: u16, shift: bool) -> Option<Key> {
+/// The window's key for `vk`. A key held down repeats: the arrows, Tab and the like go on, but
+/// one that presses or switches something counts once.
+fn key_of(vk: u16, shift: bool, repeat: bool) -> Option<Key> {
     Some(match VIRTUAL_KEY(vk) {
+        VK_S | VK_RETURN | VK_SPACE if repeat => return None,
         VK_LEFT => Key::Left,
         VK_RIGHT => Key::Right,
         VK_UP => Key::Up,
@@ -341,6 +344,11 @@ fn key_of(vk: u16, shift: bool) -> Option<Key> {
         VK_SPACE => Key::Space,
         _ => return None,
     })
+}
+
+/// Whether a `WM_KEYDOWN` is a repeat of a key that was down already, from its `lParam`.
+fn repeated(lp: LPARAM) -> bool {
+    lp.0 & (1 << 30) != 0
 }
 
 /// Whether a Shift key is held down right now.
@@ -426,7 +434,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 app.wheel(at, ((wp.0 >> 16) & 0xffff) as i16 as f32 / 120.0);
                 LRESULT(0)
             }
-            WM_KEYDOWN => match key_of(wp.0 as u16, shift_held()).map(|k| app.key(k)) {
+            WM_KEYDOWN => match key_of(wp.0 as u16, shift_held(), repeated(lp)).map(|k| app.key(k)) {
                 Some(KeyAction::Menu(popup)) => {
                     // As for a click: the menu runs its own loop, then its answer goes back in.
                     let chosen = show_popup(&popup, hwnd, app.dpi);
@@ -674,14 +682,29 @@ mod tests {
 
     #[test]
     fn tab_moves_forward_and_shift_tab_back() {
-        assert_eq!(key_of(VK_TAB.0, false), Some(Key::Tab));
-        assert_eq!(key_of(VK_TAB.0, true), Some(Key::BackTab));
-        assert_eq!(key_of(VK_TAB.0 + 1, false), None);
+        assert_eq!(key_of(VK_TAB.0, false, false), Some(Key::Tab));
+        assert_eq!(key_of(VK_TAB.0, true, false), Some(Key::BackTab));
+        assert_eq!(key_of(VK_TAB.0 + 1, false, false), None);
     }
 
     #[test]
     fn enter_and_space_press_the_focus() {
-        assert_eq!(key_of(VK_RETURN.0, false), Some(Key::Enter));
-        assert_eq!(key_of(VK_SPACE.0, false), Some(Key::Space));
+        assert_eq!(key_of(VK_RETURN.0, false, false), Some(Key::Enter));
+        assert_eq!(key_of(VK_SPACE.0, false, false), Some(Key::Space));
+    }
+
+    #[test]
+    fn a_held_key_presses_once_while_the_arrows_and_tab_go_on() {
+        // Space held down for its second message: scan code 0x39, previous state 1.
+        assert!(!repeated(LPARAM(0x0039_0001)));
+        assert!(repeated(LPARAM(0x4039_0001)));
+        for vk in [VK_RETURN, VK_SPACE, VK_S] {
+            assert!(key_of(vk.0, false, false).is_some());
+            assert_eq!(key_of(vk.0, false, true), None);
+        }
+        for vk in [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_TAB] {
+            assert_eq!(key_of(vk.0, false, true), key_of(vk.0, false, false));
+            assert!(key_of(vk.0, false, true).is_some());
+        }
     }
 }
