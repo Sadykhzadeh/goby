@@ -320,8 +320,8 @@ mod tests {
                 };
                 assert_eq!(placeholders(text), placeholders(en), "{code}: {key}");
                 assert_eq!(
-                    text.matches("\\n").count(),
-                    en.matches("\\n").count(),
+                    text.matches('\n').count(),
+                    en.matches('\n').count(),
                     "{code}: {key} breaks lines differently"
                 );
                 assert!(!text.is_empty(), "{code}: {key} is empty");
