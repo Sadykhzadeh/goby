@@ -526,6 +526,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 app.add_tray_icon();
                 LRESULT(0)
             }
+            // Signing out or shutting down: Windows ends the process without a WM_DESTROY.
+            WM_ENDSESSION => {
+                if wp.0 != 0 {
+                    app.remember_window();
+                    app.settings.save();
+                }
+                LRESULT(0)
+            }
             WM_DESTROY => {
                 tray::remove(hwnd);
                 hotkeys::unregister(hwnd);
