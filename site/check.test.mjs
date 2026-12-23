@@ -466,6 +466,31 @@ test("a browser shortcut with Ctrl, Alt or Cmd is not taken for a key of the win
   }
 });
 
+test("a held key presses once, and only arrows and Tab go on", async () => {
+  const { press, document, fire } = await openWindow({ ui_key: 1, ui_hotkey: 1 });
+  for (const key of ["Enter", " ", "s"]) {
+    assert.notEqual(press(key).key, undefined, key);
+    assert.deepEqual(press(key, { repeat: true }), { key: undefined, prevented: true }, `${key} held`);
+  }
+  for (const key of ["ArrowRight", "ArrowDown", "Tab"]) {
+    const first = press(key);
+    assert.deepEqual(press(key, { repeat: true }), first, `${key} held`);
+  }
+  const toggle = { key: "g", code: "KeyG", ctrlKey: true, altKey: true };
+  assert.deepEqual(fire(document, "keydown", toggle).made("ui_hotkey"), [[0]]);
+  const held = fire(document, "keydown", { ...toggle, repeat: true });
+  assert.deepEqual(held.made("ui_hotkey"), []);
+  assert.equal(held.prevented, true);
+  // Enter opened the menu, which has the focus now, and is still down.
+  assert.equal(fire(document.getElementById("menu"), "keydown", { key: "Enter", repeat: true }).prevented, true);
+});
+
+test("a held key the window had no use for scrolls the page all the way", async () => {
+  const { press } = await openWindow({ ui_key: 0 });
+  assert.equal(press(" ").prevented, false);
+  assert.equal(press(" ", { repeat: true }).prevented, false);
+});
+
 const wheel = { clientX: 400, clientY: 500, deltaY: 100, deltaMode: 0, ctrlKey: false };
 
 test("the wheel scrolls the window while it can, and Ctrl with it zooms the page", async () => {

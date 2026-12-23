@@ -415,12 +415,18 @@ export async function open(wasm) {
     // On a layout without Latin letters S is the key they would be on, as Windows has it.
     return e.code === "KeyS" && e.key > "\x7f" ? "s" : e.key.toLowerCase();
   };
+  // Arrows and Tab go on while they are held. Any other key counts once, as the app's hotkeys
+  // do; `taken` keeps its repeats from the page when the press was for the window.
+  let taken = false;
+  const press = (e, act) => {
+    const fresh = !e.repeat || /^(Arrow|Tab)/.test(e.key);
+    if (fresh) taken = act();
+    if (taken) e.preventDefault();
+    if (taken && fresh) after();
+  };
   canvas.addEventListener("keydown", e => {
     const i = KEYS.indexOf(keyOf(e));
-    if (i >= 0 && !e.ctrlKey && !e.altKey && !e.metaKey && x.ui_key(i)) {
-      e.preventDefault();
-      after();
-    }
+    if (i >= 0 && !e.ctrlKey && !e.altKey && !e.metaKey) press(e, () => x.ui_key(i));
   });
   // Not for the window's own menu, nor when another tab or program comes to the front: the
   // canvas is still the page's active element then.
@@ -432,14 +438,13 @@ export async function open(wasm) {
   });
   // The app's hotkeys work here too, while its switch for them is on.
   document.addEventListener("keydown", e => {
-    if (e.ctrlKey && e.altKey && e.code in HOTKEYS && x.ui_hotkey(HOTKEYS[e.code])) {
-      e.preventDefault();
-      after();
-    }
+    if (e.ctrlKey && e.altKey && e.code in HOTKEYS) press(e, () => x.ui_hotkey(HOTKEYS[e.code]));
   });
   document.addEventListener("pointerdown", e => { if (!menuEl.hidden && !menuEl.contains(e.target)) closeMenu(-1); }, true);
   menuEl.addEventListener("keydown", e => {
     const items = [...menuEl.children], i = items.indexOf(document.activeElement);
+    // Still held from opening the menu, it would pick an item.
+    if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
     if (e.key === "Escape") closeMenu(-1);
     else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
