@@ -192,6 +192,7 @@ impl<H: Host> App<H> {
                 self.host.capture(true);
             }
             Hit::Nav(page) => self.go(page),
+            Hit::ChooseDevice => self.go(Page::Settings),
             Hit::Offer(i) => {
                 if let Some(app) = self.mic_apps.get(i) {
                     self.route(app.exe.clone());

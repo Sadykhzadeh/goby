@@ -124,6 +124,23 @@ fn a_device_menu_chooses_by_key() {
     assert!(app.host.live, "speakers are heard");
 }
 
+/// Goes to `page` with a click on the rail, past the animation, and draws it.
+fn open(app: &mut App<DemoHost>, page: Page) {
+    app.still = true;
+    let r = hit(app, Hit::Nav(page));
+    app.down((r.l + 5.0, r.t + 5.0), false);
+    app.up();
+    app.tick();
+    app.draw(&Record::default());
+}
+
+/// Everything the window writes now.
+fn drawn(app: &mut App<DemoHost>) -> Vec<String> {
+    let g = Record::default();
+    app.draw(&g);
+    g.texts.take().into_iter().map(|(t, _)| t).collect()
+}
+
 /// Lets `secs` pass on the sample system's clock, half a second at a time.
 fn wait(app: &mut App<DemoHost>, secs: u64) {
     for _ in 0..secs * 2 {
@@ -253,11 +270,6 @@ fn a_program_is_not_shown_hearing_goby_once_the_cable_is_gone() {
     app.shown = true;
     app.down((app.lay.nav_programs.l + 5.0, app.lay.nav_programs.t + 5.0), false);
     wait(&mut app, 3);
-    let drawn = |app: &mut App<DemoHost>| {
-        let g = Record::default();
-        app.draw(&g);
-        g.texts.take().into_iter().map(|(t, _)| t).collect::<Vec<_>>()
-    };
     let live = tr!("programs.live");
     assert!(drawn(&mut app).iter().any(|t| t == live), "CS2 is recording from Goby");
     unplug(&mut app, &["cable-play"]);
@@ -699,4 +711,30 @@ fn an_output_that_was_chosen_stays_when_a_cable_turns_up() {
     wait(&mut app, 10);
     assert!(app.cable.is_some());
     assert!(app.host.faults.opened.iter().all(|(_, out)| out == "headphones"), "{:?}", app.host.faults.opened);
+}
+
+#[test]
+fn a_voice_sent_past_the_cable_is_said_to_reach_no_program_and_leads_to_the_output() {
+    for (ru, hears) in [(false, "hears Goby"), (true, "слышит Goby")] {
+        let (mut app, _) = window(Settings { output: "speakers".into(), ..demo::settings() }, ru, WIDTH);
+        app.shown = true;
+        assert_eq!(last_opened(&app), ("mic", "speakers"));
+        assert!(drawn(&mut app).iter().any(|t| t == tr!("scope.aside")), "the voices page says all is well");
+        open(&mut app, Page::Programs);
+        let texts = drawn(&mut app);
+        assert!(texts.iter().any(|t| t.contains("Speakers") && t.contains("Goby")), "{texts:?}");
+        assert_eq!(texts.iter().filter(|t| *t == tr!("programs.aside")).count(), 2, "both programs: {texts:?}");
+        assert!(!texts.iter().any(|t| t.contains(hears) && t != tr!("programs.aside")), "{texts:?}");
+        // The card leads to the setting, from the keyboard as well, and choosing the cable ends it.
+        tab_to(&mut app, Hit::ChooseDevice);
+        assert!(matches!(app.key(Key::Enter), KeyAction::Handled));
+        app.draw(&Record::default());
+        let card = hit(&app, Hit::Pick(Pick::Out));
+        let menu = app.down((card.l + 5.0, card.t + 5.0), false).expect("a menu");
+        app.menu_done(menu.pick, Some("cable-play".into()));
+        open(&mut app, Page::Programs);
+        assert!(!drawn(&mut app).iter().any(|t| t == tr!("programs.aside")));
+        open(&mut app, Page::Voices);
+        assert!(!drawn(&mut app).iter().any(|t| t == tr!("scope.aside")));
+    }
 }

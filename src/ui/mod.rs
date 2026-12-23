@@ -133,6 +133,8 @@ enum Hit {
     Nav(Page),
     /// A recent microphone user (index into `mic_apps`) to add with one click.
     Offer(usize),
+    /// The settings page, where the microphone and the output are chosen.
+    ChooseDevice,
     /// The VB-Cable download page.
     CableSite,
     /// The Downloads folder, where the cable's archive lands.
@@ -460,6 +462,13 @@ impl<H: Host> App<H> {
         let cable = self.cable.as_ref().map(|(play, _)| play.id.clone()).unwrap_or_default();
         self.input = first_present(&self.inputs, &[&self.settings.input, &open_in, &default_mic]);
         self.output = first_present(&self.outputs, &[&self.settings.output, &open_out, &cable]);
+    }
+
+    /// Where the voice goes instead of the cable, the only output programs can hear. None
+    /// while it goes there, and while there is no cable to miss.
+    fn aside(&self) -> Option<&Endpoint> {
+        let (play, _) = self.cable.as_ref()?;
+        self.outputs.get(self.output).filter(|out| out.id != play.id)
     }
 
     /// Re-reads the endpoints, and opens the devices in use again if they are now others: the

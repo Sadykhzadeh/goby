@@ -104,6 +104,13 @@ impl<H: Host> App<H> {
                 let (title, desc) = (tr!("programs.step3"), tr!("programs.step3.desc"));
                 self.row_card(g, &mut y, Hit::None, Icon::Step(3, false), title, desc);
             }
+            // The cable is there and the voice goes elsewhere: say where, and lead to the choice.
+            Some((play, record)) if self.aside().is_some() => {
+                let out = self.aside().map_or("", |e| short(&e.name));
+                let desc = trf!("programs.cable.aside", &[("device", out), ("cable", short(&play.name))]);
+                let name = short(&record.name).to_string();
+                self.row_card(g, &mut y, Hit::ChooseDevice, glyph::SPEAKERS, &name, &desc);
+            }
             Some((_, record)) => {
                 let fresh =
                     self.cable_found.is_some_and(|t| self.host.now().saturating_sub(t) < Duration::from_secs(30));
@@ -123,6 +130,7 @@ impl<H: Host> App<H> {
             *y += 28.0;
         };
         section(g, &mut y, tr!("programs.chosen"));
+        let aside = self.aside().is_some();
         for i in 0..self.settings.routed.len() {
             let exe = self.settings.routed[i].clone();
             let talking = self.app_live.get(i).copied().unwrap_or(false);
@@ -131,6 +139,7 @@ impl<H: Host> App<H> {
                 // Recording, but from a real mic: it chose one in its own settings, and only
                 // switching that to Default lets Windows hand it Goby.
                 (_, false, Some(mic)) => trf!("programs.elsewhere", &[("mic", &mic)]),
+                _ if aside => tr!("programs.aside").into(),
                 (_, true, _) => tr!("programs.live").into(),
                 (AppState::OnGoby, ..) => tr!("programs.on").into(),
                 (AppState::Waiting, ..) => tr!("programs.waiting").into(),
@@ -221,15 +230,20 @@ impl<H: Host> App<H> {
             th.text(),
         );
         // With nobody listening the voice goes nowhere; say so where it is seen.
-        let unheard = self.healthy && (self.cable.is_none() || self.settings.routed.is_empty());
+        let unheard = if self.cable.is_none() {
+            Some((tr!("scope.no_cable"), Hit::Nav(Page::Programs)))
+        } else if self.settings.routed.is_empty() {
+            Some((tr!("scope.nobody"), Hit::Nav(Page::Programs)))
+        } else if self.aside().is_some() {
+            Some((tr!("scope.aside"), Hit::ChooseDevice))
+        } else {
+            None
+        }
+        .filter(|_| self.healthy);
         let (line, color) = if !self.healthy {
             (self.status.clone(), argb(if th.dark { 0xFFFF99A4 } else { 0xFFC42B1C }))
-        } else if self.cable.is_none() {
-            let none = tr!("scope.no_cable");
-            (none.into(), th.accent())
-        } else if self.settings.routed.is_empty() {
-            let none = tr!("scope.nobody");
-            (none.into(), th.accent())
+        } else if let Some((why, _)) = unheard {
+            (why.into(), th.accent())
         } else if !self.settings.enabled {
             let off = tr!("scope.off");
             (off.into(), th.text_secondary())
@@ -239,10 +253,10 @@ impl<H: Host> App<H> {
         };
         let line_r = R::new(r.l + 20.0, r.t + 40.0, text_w(420.0), 18.0);
         g.text(&line, Font::Caption, line_r, Align::Start, color);
-        if unheard {
+        if let Some((_, to)) = unheard {
             // Not a stop for Tab: the rail's own item goes to the same page, and with one
             // control listed twice Tab would go back to the first and round again.
-            self.hits.push((line_r, Hit::Nav(Page::Programs)));
+            self.hits.push((line_r, to));
         }
 
         match aside {
