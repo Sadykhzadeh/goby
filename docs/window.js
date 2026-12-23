@@ -345,7 +345,7 @@ export async function open(wasm) {
   };
   let lastDown = 0, lastAt = [0, 0], touch = null;
   canvas.addEventListener("pointerdown", e => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary) return;
     const p = at(e);
     if (e.pointerType !== "mouse" && !x.ui_draggable(...p)) {
       touch = { p, moved: false }; // a tap, unless it turns into a scroll
@@ -359,12 +359,13 @@ export async function open(wasm) {
     after();
   });
   canvas.addEventListener("pointermove", e => {
-    if (touch) return;
+    if (touch || !e.isPrimary) return;
     x.ui_move(...at(e));
     kick();
     if (e.buttons) after();
   });
   canvas.addEventListener("pointerup", e => {
+    if (!e.isPrimary) return;
     if (touch) {
       const { p, moved } = touch;
       touch = null;
@@ -397,7 +398,12 @@ export async function open(wasm) {
   // the gesture is the window's; its first move decides.
   let lastY = 0, own = null;
   // A slider or scrollbar under the finger (pointerdown comes first) keeps the whole gesture.
-  canvas.addEventListener("touchstart", e => { lastY = e.touches[0].clientY; own = touch ? null : true; }, { passive: true });
+  // Two fingers are the browser's, to zoom the page, until both are up.
+  canvas.addEventListener("touchstart", e => {
+    lastY = e.touches[0].clientY;
+    own = e.touches.length > 1 ? false : touch ? null : true;
+    if (touch && e.touches.length > 1) touch.moved = true; // no tap either
+  }, { passive: true });
   canvas.addEventListener("touchmove", e => {
     const y = e.touches[0].clientY, dy = (y - lastY) * W / canvas.clientWidth;
     lastY = y;

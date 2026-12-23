@@ -421,7 +421,7 @@ async function openWindow(answers = {}) {
     let prevented = false;
     calls.length = 0;
     for (const fn of target.listeners[type]) fn({ ...event, preventDefault: () => (prevented = true) });
-    return { made: name => calls.filter(c => c[0] === name).map(c => c.slice(1)), prevented };
+    return { calls: [...calls], made: name => calls.filter(c => c[0] === name).map(c => c.slice(1)), prevented };
   };
   const press = (key, modifiers = {}) => {
     const e = { key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...modifiers };
@@ -577,6 +577,29 @@ test("a finger scrolls the pane under it while it can, and the page otherwise", 
     assert.equal(move.prevented, scrolls);
     assert.deepEqual(fire(canvas, "pointerup", finger(400, 480)).made("ui_down"), [], "a scroll is no tap");
   }
+});
+
+test("two fingers zoom the page, and neither scrolls, taps or drags in the window", async () => {
+  const { canvas, fire } = await openWindow({ ui_drag_scroll: true });
+  const second = (x, y) => finger(x, y, { isPrimary: false });
+  fire(canvas, "pointerdown", finger(400, 500));
+  fire(canvas, "touchstart", touches([400, 500]));
+  assert.deepEqual(fire(canvas, "pointerdown", second(600, 500)).calls, []);
+  fire(canvas, "touchstart", touches([400, 500], [600, 500]));
+  const pinch = fire(canvas, "touchmove", touches([390, 480], [610, 520]));
+  assert.equal(pinch.prevented, false, "the browser never gets to zoom");
+  assert.deepEqual(pinch.calls, []);
+  assert.deepEqual(fire(canvas, "pointerup", second(610, 520)).calls, []);
+  // One finger is left of the two, and goes on moving.
+  assert.deepEqual(fire(canvas, "touchmove", touches([390, 300])).calls, []);
+  assert.deepEqual(fire(canvas, "pointerup", finger(390, 300)).made("ui_down"), []);
+  // Both come up again without a move.
+  fire(canvas, "pointerdown", finger(400, 500));
+  fire(canvas, "touchstart", touches([400, 500]));
+  fire(canvas, "pointerdown", second(600, 500));
+  fire(canvas, "touchstart", touches([400, 500], [600, 500]));
+  assert.deepEqual(fire(canvas, "pointerup", second(600, 500)).made("ui_down"), []);
+  assert.deepEqual(fire(canvas, "pointerup", finger(400, 500)).made("ui_down"), []);
 });
 
 test("the window forgets its place when the keyboard moves on, not when its tab is left or its menu opens", async () => {
