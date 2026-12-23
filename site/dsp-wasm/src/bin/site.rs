@@ -439,6 +439,7 @@ const PAGE: &str = r##"<!doctype html>
     <div class="bar"><img src="{{root}}images/logo.svg" alt="" width="16" height="16"><span>Goby</span></div>
     <img class="shot" src="{{root}}images/window.webp" width="1000" height="680" loading="lazy" decoding="async" alt="{{live.shot}}">
     <div class="menu" id="menu" role="menu" hidden></div>
+    <p class="said" id="said" aria-live="polite"></p>
   </div>
   </section>
 

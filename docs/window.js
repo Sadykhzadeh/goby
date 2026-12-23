@@ -14,7 +14,7 @@ const $ = id => document.getElementById(id);
 const T = JSON.parse($("texts").textContent); // the page's texts, in its language
 
 let x, bytes, frameEl, canvas, ctx, menuEl, audio = null;
-let W = 1000, H = 680, k = 1, running = false, wantsLive = false, sent = "", lastLatency = 0;
+let W = 1000, H = 680, k = 1, running = false, wantsLive = false, sent = "", lastLatency = 0, told = [];
 const dec = new TextDecoder(), colors = new Map(), paths = new Map(), fits = new Map();
 const str = (p, n) => dec.decode(new Uint8Array(x.memory.buffer, p, n));
 const css = v => {
@@ -118,6 +118,13 @@ const env = {
     ctx.globalAlpha = o;
   },
   unshift: () => ctx.restore(),
+  // The voice and the sliders in words. A screen reader reads out what is put in #said, so
+  // only the lines that changed go there, and none at the start.
+  tell(p, n) {
+    const lines = str(p, n).split("\n"), news = lines.filter((line, i) => line && line !== told[i]);
+    if (told.length && news.length) $("said").textContent = news.join(". ");
+    told = lines;
+  },
   // The app opens a native menu here; the page opens its own, under the same card.
   menu(p, n, checked, mx, my) {
     menuEl.textContent = "";
@@ -332,6 +339,7 @@ export async function open(wasm) {
   // The window starts in the language of the page, not of the browser.
   const language = new TextEncoder().encodeInto(document.documentElement.lang,new Uint8Array(x.memory.buffer, x.ui_language(), 35));
   x.ui_start(1000, 680, matchMedia("(prefers-reduced-motion: reduce)").matches, language.written);
+  x.ui_tell();
   frameEl.querySelector(".shot").replaceWith(canvas);
   size();
   new ResizeObserver(size).observe(frameEl);
@@ -434,7 +442,9 @@ export async function open(wasm) {
     const fresh = !e.repeat || /^(Arrow|Tab)/.test(e.key);
     if (fresh) taken = act();
     if (taken) e.preventDefault();
-    if (taken && fresh) after();
+    if (!taken || !fresh) return;
+    after();
+    x.ui_tell();
   };
   canvas.addEventListener("keydown", e => {
     const i = KEYS.indexOf(keyOf(e));

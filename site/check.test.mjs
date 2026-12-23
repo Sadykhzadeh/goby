@@ -498,7 +498,14 @@ async function openWindow(answers = {}, audio, screen = {}) {
     imports.env.menu(0, written, checked, 0, 0);
     return elements.menu;
   };
-  return { calls, canvas, ctx, document, elements, fire, menu, press };
+  // Has the wasm say these lines the next time it is asked for them.
+  const tells = lines => {
+    answers.ui_tell = () => {
+      const { written } = new TextEncoder().encodeInto(lines.join("\n"), new Uint8Array(memory.buffer));
+      imports.env.tell(0, written);
+    };
+  };
+  return { calls, canvas, ctx, document, elements, fire, menu, press, tells };
 }
 
 test("the window's keys are numbered alike in window.js and in the wasm", async () => {
@@ -596,6 +603,26 @@ test("Tab and Escape close a menu and go back to the control it belongs to", asy
     assert.equal(el.hidden, true, key);
     assert.equal(document.activeElement, canvas, key);
     assert.equal(prevented, true, `${key} moves on from there`);
+  }
+});
+
+test("a screen reader is told what a key changed in the window, and nothing else", async () => {
+  const lines = (voice, pitch) => [voice, pitch, "Volume 100 %", ""];
+  const { document, fire, press, tells } = await openWindow({ ui_key: 1, ui_hotkey: 1 });
+  const said = () => document.getElementById("said").textContent;
+  tells(lines("Minion", "Pitch 0 st"));
+  press("Tab");
+  assert.equal(said() ?? "", "", "the first look is no news");
+  tells(lines("Robot", "Pitch 0 st"));
+  press("ArrowRight");
+  assert.equal(said(), "Robot");
+  tells(lines("Demon", "Pitch +3 st"));
+  fire(document, "keydown", { key: "PageDown", code: "PageDown", ctrlKey: true, altKey: true });
+  assert.equal(said(), "Demon. Pitch +3 st");
+  press("Tab");
+  assert.equal(said(), "Demon. Pitch +3 st", "nothing changed");
+  for (const page of ["index.html", "ru/index.html"]) {
+    assert.match(readFileSync(join(docs, page), "utf8"), /<p class="said" id="said" aria-live="polite"><\/p>/, page);
   }
 });
 
