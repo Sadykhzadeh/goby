@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import vm from "node:vm";
@@ -900,6 +900,28 @@ test("the live status is announced, and the try button names its state once", ()
   }
   assert.doesNotMatch(readFileSync(join(docs, "window.js"), "utf8"), /aria-pressed/);
   assert.match(readFileSync(join(docs, "site.css"), "utf8"), /\.try-btn\.on \{/);
+});
+
+test("the pages hold every element, text and file their scripts ask for", () => {
+  const scripts = ["site.js", "window.js", "live.js"].map(f => readFileSync(join(docs, f), "utf8")).join("\n");
+  const asked = re => new Set([...scripts.matchAll(re)].map(m => m[1]));
+  const ids = asked(/\$\("([^"]+)"\)/g);
+  assert.ok(ids.size > 10);
+  // T.x and T["x"], and what live.js calls `ended` with.
+  const keys = new Set([...asked(/\b(?:T|TEXT)(?:\.|\[")([\w.]+)/g), ...asked(/\bended\("(\w+)"\)/g)]);
+  assert.ok(keys.size > 10);
+  for (const file of ["index.html", "ru/index.html"]) {
+    const html = readFileSync(join(docs, file), "utf8");
+    for (const id of ids) assert.ok(html.includes(`id="${id}"`), `${file} has no #${id}`);
+    const texts = JSON.parse(html.match(/id="texts">([\s\S]*?)<\/script>/)[1]);
+    for (const key of keys) assert.ok(texts[key], `${file} has no text ${key}`);
+    for (const key of Object.keys(texts)) assert.ok(keys.has(key) || scripts.includes(`"${key}"`), `no script uses the text ${key}`);
+  }
+  const files = asked(/(?:new URL|import)\("(?:\.\/)?([^"]+)"/g);
+  assert.ok(files.has("worklet.js") && files.has("sample.mp3"));
+  // The deploy builds the wasm; it is not in the repository.
+  files.delete("goby.wasm");
+  for (const file of files) assert.ok(existsSync(join(docs, file)), `docs/${file} is missing`);
 });
 
 test("every rule that removes an outline has a visible focus ring on the same element", () => {
