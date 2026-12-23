@@ -17,6 +17,7 @@ mod policy;
 mod reach;
 mod recent;
 mod settings;
+mod startup;
 mod theme;
 mod tray;
 mod ui;

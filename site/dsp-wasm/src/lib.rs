@@ -53,6 +53,9 @@ mod reach;
 mod recent;
 #[path = "../../../src/settings.rs"]
 mod settings;
+#[cfg(test)]
+#[path = "../../../src/startup.rs"]
+mod startup;
 #[path = "../../../src/theme.rs"]
 mod theme;
 #[path = "../../../src/ui/mod.rs"]

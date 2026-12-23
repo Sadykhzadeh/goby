@@ -22,6 +22,7 @@ use windows::core::{BOOL, GUID, HSTRING, Interface, PCWSTR, Result, w};
 
 use crate::files::{self, parent};
 use crate::lang::{self, tr, trf};
+use crate::startup::{approved, autostart_command};
 use crate::{apps, engine, policy, settings::Settings};
 
 const UNINSTALL_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Goby");
@@ -144,18 +145,6 @@ fn write_uninstall_entry(exe: &str) {
         }
         let _ = RegCloseKey(key);
     }
-}
-
-/// What Windows runs at sign-in: Goby in the tray, without the setup question a copy
-/// outside the install folder would ask.
-pub fn autostart_command(exe: &str, installed: bool) -> String {
-    let portable = if installed { "" } else { " --portable" };
-    format!("\"{exe}\"{portable} --tray")
-}
-
-/// Task Manager marks an entry it switched off with an odd first byte.
-pub fn approved(state: &[u8]) -> bool {
-    state.first().is_none_or(|b| b % 2 == 0)
 }
 
 fn read_value(key: PCWSTR, name: PCWSTR) -> Option<Vec<u8>> {
@@ -498,13 +487,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sign_in_starts_goby_in_the_tray_without_the_setup_question() {
-        let exe = r"C:\Users\a\AppData\Local\Programs\Goby\goby.exe";
-        assert_eq!(autostart_command(exe, true), r#""C:\Users\a\AppData\Local\Programs\Goby\goby.exe" --tray"#);
-        assert_eq!(autostart_command(r"D:\tools\goby.exe", false), r#""D:\tools\goby.exe" --portable --tray"#);
-    }
-
-    #[test]
     fn a_failed_copy_puts_the_previous_program_back() {
         let dir = format!("{}goby-install-{}", files::temp_dir().unwrap(), std::process::id());
         files::remove_dir_all(&dir);
@@ -519,14 +501,6 @@ mod tests {
         assert_eq!(files::read(&target).as_deref(), Some(&b"next"[..]));
         assert!(!files::exists(&old));
         files::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn task_manager_switches_an_entry_off_with_an_odd_first_byte() {
-        assert!(approved(&[2, 0, 0, 0]));
-        assert!(approved(&[6, 0, 0, 0]));
-        assert!(!approved(&[3, 0, 0, 0, 1, 2, 3, 4]));
-        assert!(approved(&[]));
     }
 
     #[test]
