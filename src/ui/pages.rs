@@ -488,6 +488,8 @@ impl<H: Host> App<H> {
             let fast = tr!("settings.exclusive");
             let mode = match (self.settings.exclusive, self.host.exclusive()) {
                 (true, true) => tr!("settings.exclusive.on"),
+                // Without a running voice the microphone was not asked, or did not answer.
+                (true, false) if !self.healthy => tr!("settings.exclusive.on"),
                 (true, false) => tr!("settings.exclusive.refused"),
                 _ => tr!("settings.exclusive.off"),
             };

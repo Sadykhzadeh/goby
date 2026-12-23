@@ -1082,3 +1082,15 @@ fn while_the_voice_does_not_run_no_program_is_said_to_hear_it() {
     wait(&mut app, 5);
     assert!(drawn(&mut app).iter().any(|t| t == "Hearing Goby right now"));
 }
+
+#[test]
+fn low_latency_is_refused_only_by_a_microphone_that_was_asked() {
+    let (mut app, _) = window(Settings { exclusive: true, ..demo::settings() }, false, WIDTH);
+    app.advanced = true;
+    open(&mut app, Page::Settings);
+    let refused = tr!("settings.exclusive.refused");
+    assert!(drawn(&mut app).iter().any(|t| t == refused), "the sample microphone never allows it");
+    unplug(&mut app, &["mic", "headset", "webcam"]);
+    wait(&mut app, 3);
+    assert!(!drawn(&mut app).iter().any(|t| t == refused), "there is no microphone to refuse it");
+}
