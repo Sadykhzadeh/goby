@@ -665,6 +665,7 @@ impl<H: Host> App<H> {
         // A device opened in place of an unplugged one is not a choice: the setting keeps
         // naming the one to go back to. Only a first run with nothing chosen adopts these, and
         // of the outputs only the cable: until it is installed, any other just stands in.
+        let before = (self.settings.input.is_empty(), self.settings.output.is_empty());
         if self.settings.input.is_empty() {
             self.settings.input = mic.id.clone();
         }
@@ -692,7 +693,10 @@ impl<H: Host> App<H> {
                 self.retry_at = Some(self.host.now() + Duration::from_secs(2));
             }
         }
-        self.save();
+        // Not every time: a device that will not open is tried again every two seconds.
+        if before != (self.settings.input.is_empty(), self.settings.output.is_empty()) {
+            self.save();
+        }
         self.dirty = true;
     }
 

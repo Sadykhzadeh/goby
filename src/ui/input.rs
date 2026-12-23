@@ -99,6 +99,7 @@ impl<H: Host> App<H> {
                         Pick::Mic => (self.input, self.settings.input) = (i, key),
                         _ => (self.output, self.settings.output) = (i, key),
                     }
+                    self.save();
                     self.restart();
                 }
             }

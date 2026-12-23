@@ -1114,3 +1114,17 @@ fn the_longest_voice_names_fit_on_their_tiles() {
         }
     }
 }
+
+#[test]
+fn trying_a_device_again_writes_no_settings() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.host.faults.refuse = Some(tr!("error.in_use"));
+    app.host.faults.lost = true;
+    wait(&mut app, 3);
+    let saves = app.host.saves.get();
+    wait(&mut app, 20);
+    assert_eq!(app.host.saves.get(), saves, "settings.ini is written again and again");
+    // A device that is chosen is still written down, whether it opens or not.
+    app.menu_done(Some(Pick::Mic), Some("webcam".into()));
+    assert!(app.host.saves.get() > saves);
+}
