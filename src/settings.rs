@@ -161,7 +161,7 @@ impl Default for Settings {
 fn list(dst: &mut Vec<String>, v: &str) {
     dst.clear();
     for s in v.split(',') {
-        let s = s.trim().replace("%2C", ",").replace("%25", "%").to_ascii_lowercase();
+        let s = s.trim().replace("%2C", ",").replace("%2c", ",").replace("%25", "%").to_ascii_lowercase();
         if !s.is_empty() && !dst.contains(&s) {
             dst.push(s);
         }
@@ -372,7 +372,12 @@ impl Settings {
                 "updates" => s.updates = v != "0",
                 "update_checked" => s.update_checked = whole(v).unwrap_or(0),
                 "dry_mix" => s.dry_mix = number(v, s.dry_mix, 0.0, 1.0),
-                "lang" if crate::lang::find(v).is_some() => set(&mut s.lang, v),
+                "lang" => {
+                    let code = v.to_ascii_lowercase();
+                    if crate::lang::find(&code).is_some() {
+                        s.lang = code;
+                    }
+                }
                 "window" => placement(&mut s.window, v),
                 _ => {}
             }
@@ -526,6 +531,7 @@ mod tests {
         let text = s.render();
         assert!(text.contains("\nrouted=my%2C app.exe,100%25.exe,%252c.exe\n"), "{text}");
         assert_eq!(Settings::parse(&text), s);
+        assert_eq!(Settings::parse(&text.replace("%2C", "%2c")), s, "written by hand");
     }
 
     #[test]
@@ -670,6 +676,7 @@ mod tests {
     #[test]
     fn a_language_goby_does_not_have_is_auto() {
         assert_eq!(Settings::parse("lang=en\n").lang, "en");
+        assert_eq!(Settings::parse("lang=RU\n").lang, "ru");
         assert_eq!(Settings::parse("lang=xx\n").lang, "auto");
         assert_eq!(Settings::parse("lang=auto\n").lang, "auto");
         assert_eq!(Settings::parse("").lang, "auto");
