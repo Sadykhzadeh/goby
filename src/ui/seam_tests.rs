@@ -1094,3 +1094,23 @@ fn low_latency_is_refused_only_by_a_microphone_that_was_asked() {
     wait(&mut app, 3);
     assert!(!drawn(&mut app).iter().any(|t| t == refused), "there is no microphone to refuse it");
 }
+
+#[test]
+fn the_longest_voice_names_fit_on_their_tiles() {
+    for ru in [false, true] {
+        for w in [MIN_W, 900.0, WIDTH, 1100.0, 1280.0, 1920.0] {
+            let s = Settings { voice: "off".into(), favorites: Vec::new(), ..demo::settings() };
+            let (mut app, _) = window(s, ru, w);
+            app.resize(w, 5000.0);
+            let g = Record::default();
+            app.draw(&g);
+            let texts = g.texts.borrow();
+            for v in voices::ALL.iter() {
+                let (_, r) = texts.iter().rfind(|(t, _)| t == v.name()).expect("a tile");
+                // The longest names come to at most 8 DIPs a character in Segoe UI.
+                let needs = v.name().chars().count() as f32 * 8.0;
+                assert!(needs <= r.w(), "{w} ru={ru}: {:?} has {} of {needs}", v.name(), r.w());
+            }
+        }
+    }
+}

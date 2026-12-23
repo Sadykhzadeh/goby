@@ -403,24 +403,6 @@ impl<H: Host> App<H> {
             let pts: Vec<(f32, f32)> =
                 wave.iter().enumerate().map(|(k, s)| (gl + gw * k as f32 / last, gy - s * 11.0)).collect();
             g.line(&pts, if selected { th.accent() } else { th.text_secondary() }, 1.4);
-            // A saved voice puts what it changed on a line of its own, so the name and
-            // the tweaks both fit however narrow the tile is.
-            let tweaks = match f {
-                Fav::Preset(p) => self.settings.presets.get(p).map(library::preset_tweaks),
-                Fav::Voice(_) => None,
-            };
-            let width = r.w() - 28.0 - 24.0;
-            if let Some(tweaks) = tweaks.filter(|t| !t.is_empty()) {
-                let name = voices::ALL[self.voice_of(f)].name();
-                g.text(name, Font::Body, R::new(r.l + 14.0, r.t + 38.0, width, 20.0), Align::Start, th.text());
-                let second = R::new(r.l + 14.0, r.t + 55.0, width, 16.0);
-                g.text(&tweaks, Font::Caption, second, Align::Start, th.text_secondary());
-            } else {
-                let name = R::new(r.l + 14.0, r.t + 44.0, width, 22.0);
-                g.text(&self.label(f), Font::Body, name, Align::Start, th.text());
-            }
-            let visible = R { l: r.l, t: r.t.max(self.lay.gallery.t), r: r.r, b: r.b.min(self.lay.gallery.b) };
-            self.hits.push((visible, hit));
             // A voice has a star: filled for a favourite, an outline offering to make it one.
             // A saved voice is always a favourite; on hover its corner deletes it.
             let button = R::new(r.r - 34.0, r.b - 34.0, 28.0, 28.0);
@@ -432,6 +414,24 @@ impl<H: Host> App<H> {
                 Fav::Preset(_) => Some((glyph::STAR_FILLED, th.accent())),
                 Fav::Voice(_) => None,
             };
+            // A saved voice puts what it changed on a line of its own, so the name and
+            // the tweaks both fit however narrow the tile is.
+            let tweaks = match f {
+                Fav::Preset(p) => self.settings.presets.get(p).map(library::preset_tweaks),
+                Fav::Voice(_) => None,
+            };
+            let width = r.w() - 28.0 - if shown.is_some() { 24.0 } else { 0.0 };
+            if let Some(tweaks) = tweaks.filter(|t| !t.is_empty()) {
+                let name = voices::ALL[self.voice_of(f)].name();
+                g.text(name, Font::Body, R::new(r.l + 14.0, r.t + 38.0, width, 20.0), Align::Start, th.text());
+                let second = R::new(r.l + 14.0, r.t + 55.0, width, 16.0);
+                g.text(&tweaks, Font::Caption, second, Align::Start, th.text_secondary());
+            } else {
+                let name = R::new(r.l + 14.0, r.t + 44.0, width, 22.0);
+                g.text(&self.label(f), Font::Body, name, Align::Start, th.text());
+            }
+            let visible = R { l: r.l, t: r.t.max(self.lay.gallery.t), r: r.r, b: r.b.min(self.lay.gallery.b) };
+            self.hits.push((visible, hit));
             if let Some((icon, color)) = shown {
                 if on_button {
                     g.fill(button, 4.0, th.control_hover());

@@ -28,8 +28,9 @@ pub const WIDTH: f32 = 1000.0;
 pub const HEIGHT: f32 = 720.0;
 pub const MIN_W: f32 = 820.0;
 pub const MIN_H: f32 = 560.0;
-/// Gallery tiles never get narrower than this; extra width buys more columns.
-const TILE_MIN_W: f32 = 140.0;
+/// Gallery tiles never get narrower than this, so that the longest names fit between their
+/// margins; extra width buys more columns.
+const TILE_MIN_W: f32 = 172.0;
 const TILE_GAP: f32 = 8.0;
 /// Room on the right of a scrolling pane for its scrollbar.
 const GUTTER: f32 = 12.0;
