@@ -437,6 +437,18 @@ test("the window's keys are numbered alike in window.js and in the wasm", async 
   }
 });
 
+test("S stars a voice on a Russian keyboard too, and stays a letter where Latin ones moved", async () => {
+  const { press } = await openWindow({ ui_key: 1 });
+  const star = press("s", { code: "KeyS" }).key;
+  assert.equal(press("S", { code: "KeyS", shiftKey: true }).key, star);
+  assert.equal(press("ы", { code: "KeyS" }).key, star);
+  assert.equal(press("і", { code: "KeyS" }).key, star, "a Ukrainian keyboard");
+  assert.equal(press("ф", { code: "KeyA" }).key, undefined);
+  // Dvorak: O is where S is on the others, and S where the semicolon is.
+  assert.equal(press("o", { code: "KeyS" }).key, undefined);
+  assert.equal(press("s", { code: "Semicolon" }).key, star);
+});
+
 test("a key the window has no use for goes on to the page", async () => {
   const { press } = await openWindow({ ui_key: 0 });
   // Tab past the last control has to reach the next link, not stay in the canvas for ever.

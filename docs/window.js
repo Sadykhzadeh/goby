@@ -409,9 +409,14 @@ export async function open(wasm) {
       kick();
     }
   }, { passive: false });
+  const keyOf = e => {
+    if (e.key === "Tab" && e.shiftKey) return "Shift+Tab";
+    if (e.key.length > 1) return e.key;
+    // On a layout without Latin letters S is the key they would be on, as Windows has it.
+    return e.code === "KeyS" && e.key > "\x7f" ? "s" : e.key.toLowerCase();
+  };
   canvas.addEventListener("keydown", e => {
-    const back = e.key === "Tab" && e.shiftKey;
-    const i = KEYS.indexOf(back ? "Shift+Tab" : e.key.length === 1 ? e.key.toLowerCase() : e.key);
+    const i = KEYS.indexOf(keyOf(e));
     if (i >= 0 && !e.ctrlKey && !e.altKey && !e.metaKey && x.ui_key(i)) {
       e.preventDefault();
       after();
