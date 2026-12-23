@@ -393,17 +393,21 @@ export async function open(wasm) {
       kick();
     }
   }, { passive: false });
-  // A finger scrolls the pane under it while it can, and the page after that.
+  // A finger scrolls the pane under it while it can, and the page after that. `own` is whether
+  // the gesture is the window's; its first move decides.
   let lastY = 0, own = null;
   // A slider or scrollbar under the finger (pointerdown comes first) keeps the whole gesture.
-  canvas.addEventListener("touchstart", e => { lastY = e.touches[0].clientY; own = touch ? null : false; }, { passive: true });
+  canvas.addEventListener("touchstart", e => { lastY = e.touches[0].clientY; own = touch ? null : true; }, { passive: true });
   canvas.addEventListener("touchmove", e => {
     const y = e.touches[0].clientY, dy = (y - lastY) * W / canvas.clientWidth;
     lastY = y;
-    if (touch) touch.moved = true;
     if (own === false) return;
-    const used = x.ui_drag_scroll(...at(e.touches[0]), dy);
-    own ??= used;
+    if (touch) {
+      touch.moved = true;
+      const used = x.ui_drag_scroll(...at(e.touches[0]), dy);
+      own ??= used;
+    }
+    // Left to the browser, the finger pans the page, and the drag under it is cancelled.
     if (own && e.cancelable) {
       e.preventDefault();
       kick();

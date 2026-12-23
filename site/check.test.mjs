@@ -367,6 +367,7 @@ async function openWindow(answers = {}) {
       focus() {
         document.activeElement = this;
       },
+      setPointerCapture() {},
       style: {},
       hidden: true,
       disabled: false,
@@ -551,6 +552,31 @@ test("a wheel set to turn whole pages moves the window by more than a line", asy
   const moved = deltaMode => fire(canvas, "wheel", { ...wheel, deltaY: 1, deltaMode }).made("ui_drag_scroll")[0][2];
   assert.equal(moved(1), -40);
   assert.equal(moved(2), -340);
+});
+
+// A finger at each of `points`, in the window's DIPs. The browser sends pointer events first.
+const finger = (x, y, more = {}) => ({ clientX: x, clientY: y, button: 0, pointerType: "touch", isPrimary: true, ...more });
+const touches = (...points) => ({ touches: points.map(([x, y]) => finger(x, y)), cancelable: true });
+
+test("a finger on a slider keeps it, and the page does not pan it away", async () => {
+  const { canvas, fire } = await openWindow({ ui_draggable: true });
+  assert.equal(fire(canvas, "pointerdown", finger(100, 200)).made("ui_down").length, 1);
+  fire(canvas, "touchstart", touches([100, 200]));
+  const move = fire(canvas, "touchmove", touches([110, 200]));
+  assert.equal(move.prevented, true, "the browser pans, and cancels the drag");
+  assert.deepEqual(move.made("ui_drag_scroll"), [], "the pane scrolls under the slider");
+});
+
+test("a finger scrolls the pane under it while it can, and the page otherwise", async () => {
+  for (const scrolls of [true, false]) {
+    const { canvas, fire } = await openWindow({ ui_drag_scroll: scrolls });
+    fire(canvas, "pointerdown", finger(400, 500));
+    fire(canvas, "touchstart", touches([400, 500]));
+    const move = fire(canvas, "touchmove", touches([400, 480]));
+    assert.deepEqual(move.made("ui_drag_scroll"), [[400, 480, -20]]);
+    assert.equal(move.prevented, scrolls);
+    assert.deepEqual(fire(canvas, "pointerup", finger(400, 480)).made("ui_down"), [], "a scroll is no tap");
+  }
 });
 
 test("the window forgets its place when the keyboard moves on, not when its tab is left or its menu opens", async () => {
