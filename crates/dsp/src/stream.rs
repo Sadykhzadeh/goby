@@ -183,6 +183,7 @@ impl Reader {
         // whole packet away, the ring would run dry at once.
         if avail > self.target * 4.0 {
             self.ring.skip((avail - self.start) as usize);
+            self.cover_break();
         }
         self.fill += (avail - self.fill) * 0.0005;
         // Proportional nudge, capped at ±0.5 %: inaudible, but enough for any real clock drift.
@@ -396,6 +397,17 @@ mod tests {
             assert_eq!(r.underruns(), 0, "a stall at frame {start} runs the ring dry afterwards");
             let late = r.queued() as f64 - on_time.queued() as f64;
             assert!(late < 0.1 * r.target, "a stall at frame {start} still plays {late} frames late");
+        }
+    }
+
+    /// What was left out of a loud tone does not show as a step much larger than the tone's own.
+    #[test]
+    fn leaving_out_a_backlog_does_not_click() {
+        // Stalls that start all over the tone's cycle, so some of them jump right across it.
+        for start in (24_000..24_240).step_by(16) {
+            let (out, _) = play_tone(1, |_| true, |t| !(start..start + RATE * 60 / 1000).contains(&t));
+            let largest = largest_step(&out);
+            assert!(largest < TONE_STEP * 1.5, "a backlog steps the output by {largest}, the tone by {TONE_STEP}");
         }
     }
 
