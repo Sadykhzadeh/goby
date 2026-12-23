@@ -50,13 +50,13 @@ fn show_popup(p: &Popup, hwnd: HWND, dpi: f32) -> Option<String> {
         let menu = CreatePopupMenu().ok()?;
         for (i, label) in p.labels.iter().enumerate() {
             let flags = if p.checked == Some(i) { MF_STRING | MF_CHECKED } else { MF_STRING };
-            let _ = AppendMenuW(menu, flags, i + 1, &HSTRING::from(label.as_str()));
+            let _ = AppendMenuW(menu, flags, i + 1, &tray::menu_text(label));
         }
         if let Some((label, _)) = &p.browse {
             if !p.labels.is_empty() {
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             }
-            let _ = AppendMenuW(menu, MF_STRING, BROWSE, &HSTRING::from(label.as_str()));
+            let _ = AppendMenuW(menu, MF_STRING, BROWSE, &tray::menu_text(label));
         }
         let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN;
         let id = TrackPopupMenuEx(menu, flags.0, at.x, at.y, hwnd, None);

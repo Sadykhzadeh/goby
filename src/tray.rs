@@ -109,6 +109,12 @@ pub fn anchor(wp: WPARAM) -> POINT {
     POINT { x: (wp.0 & 0xffff) as i16 as i32, y: ((wp.0 >> 16) & 0xffff) as i16 as i32 }
 }
 
+/// A menu item's text as it reads: a menu takes a lone `&` for the mark of an access key and
+/// underlines the letter after it, so the headphones of "Bowers & Wilkins" lost theirs.
+pub fn menu_text(label: &str) -> HSTRING {
+    HSTRING::from(label.replace('&', "&&"))
+}
+
 /// Shows the menu and returns the index of the chosen item. It runs a modal loop that
 /// sends messages back to the window, so no `&mut App` may be alive across it.
 pub fn menu(hwnd: HWND, at: POINT, items: &[Item]) -> Option<usize> {
@@ -121,7 +127,7 @@ pub fn menu(hwnd: HWND, at: POINT, items: &[Item]) -> Option<usize> {
                 }
                 Some(label) => {
                     let flags = if item.checked { MF_STRING | MF_CHECKED } else { MF_STRING };
-                    let _ = AppendMenuW(menu, flags, i + 1, &HSTRING::from(label.as_str()));
+                    let _ = AppendMenuW(menu, flags, i + 1, &menu_text(label));
                     if item.default {
                         let _ = SetMenuDefaultItem(menu, (i + 1) as u32, 0);
                     }
@@ -152,6 +158,12 @@ mod tests {
         copy(&mut d.szTip, "Goby: Минион");
         let end = d.szTip.iter().position(|&c| c == 0).unwrap();
         assert_eq!(String::from_utf16(&d.szTip[..end]).unwrap(), "Goby: Минион");
+    }
+
+    #[test]
+    fn an_ampersand_in_a_device_name_is_doubled_for_the_menu() {
+        assert_eq!(menu_text("Headset (Bang & Olufsen)").to_string(), "Headset (Bang && Olufsen)");
+        assert_eq!(menu_text("Speakers").to_string(), "Speakers");
     }
 
     #[test]
