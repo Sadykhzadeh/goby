@@ -392,6 +392,14 @@ test("a microphone that goes away under the voice is reported", async () => {
   assert.equal(track.stopped, true);
 });
 
+test("a worklet that fails while it plays is reported, for a sample too", async () => {
+  for (const sample of [null, {}]) {
+    const { node, ended } = await startLive({ sample });
+    node.onprocessorerror();
+    assert.deepEqual(ended, ["stopped"]);
+  }
+});
+
 // Opens the window with a stand-in for goby.wasm whose exports note their calls, and gives back
 // the canvas's listeners. `answers` says what an export returns. `fire` sends an event and says
 // which calls it made and whether the page was kept from acting on it.
@@ -705,6 +713,10 @@ test("the page says so when the microphone goes away, and the next press starts 
   assert.equal(hears(), false, "the window still shows Hear myself on");
   await toggle();
   assert.match(shown()[1], /^Listening/);
+  starts[1].ended("stopped");
+  assert.match(shown()[1], /^The voices stopped working/);
+  assert.equal(shown()[0], "Try it with your microphone");
+  await toggle();
   // The old microphone has no say over the new one.
   starts[0].ended("lost");
   assert.match(shown()[1], /^Listening/);

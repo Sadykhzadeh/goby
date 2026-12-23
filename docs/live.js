@@ -3,7 +3,7 @@
 // in an AudioWorklet between a source and the visitor's headphones. The source is the
 // microphone, or, given a decoded `sample`, that recording on a loop; the sample never
 // touches the microphone, so it never asks for it. `ended` is called with "lost" if the
-// microphone goes away under the voice.
+// microphone goes away under the voice, and with "stopped" if the voice itself breaks down.
 export async function start(ctx, bytes, sample, ended) {
   await ctx.audioWorklet.addModule(new URL("worklet.js", import.meta.url));
   // Raw sound: the browser's echo cancelling and noise suppression would fight the effects.
@@ -26,6 +26,7 @@ export async function start(ctx, bytes, sample, ended) {
       };
       node.onprocessorerror = () => fail(new Error("the audio worklet stopped"));
     });
+    node.onprocessorerror = () => ended("stopped");
     const input = stream ? ctx.createMediaStreamSource(stream) : ctx.createBufferSource();
     if (sample) {
       input.buffer = sample;

@@ -240,6 +240,11 @@ const TEXTS: &[(&str, &str, &str)] = &[
         "The microphone went away: it was unplugged, or its permission was taken back.",
         "Микрофон пропал: его отключили или отозвали разрешение.",
     ),
+    (
+        "js.stopped",
+        "The voices stopped working. Press the button to start them again.",
+        "Голоса перестали работать. Нажмите кнопку, чтобы запустить их снова.",
+    ),
     ("js.failed", "The voices could not start here: ", "Голоса не удалось запустить: "),
     ("js.loadfail", "The voices could not load here: ", "Голоса не удалось загрузить: "),
     // Setup.
