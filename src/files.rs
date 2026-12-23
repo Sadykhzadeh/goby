@@ -128,15 +128,15 @@ impl Drop for File {
 }
 
 impl File {
-    fn open(path: &str, access: u32, share: FILE_SHARE_MODE, how: FILE_CREATION_DISPOSITION) -> Option<File> {
+    fn open(path: &str, access: u32, share: FILE_SHARE_MODE, how: FILE_CREATION_DISPOSITION) -> io::Result<File> {
         unsafe { CreateFileW(&HSTRING::from(path), access, share, None, how, FILE_ATTRIBUTE_NORMAL, None) }
-            .ok()
             .map(File)
+            .map_err(os_error)
     }
 
     /// Opens `path` for reading while letting others read it too, but not write or delete it.
     pub fn locked(path: &str) -> Option<File> {
-        File::open(path, GENERIC_READ.0, FILE_SHARE_READ, OPEN_EXISTING)
+        File::open(path, GENERIC_READ.0, FILE_SHARE_READ, OPEN_EXISTING).ok()
     }
 
     /// Everything from the current position to the end.
@@ -157,13 +157,20 @@ impl File {
 /// Shared the way std::fs opens files, so an editor holding the file open does not matter.
 const SHARE_ALL: FILE_SHARE_MODE = FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0);
 
+/// The whole file. The error is `NotFound` only when there is no such file or folder.
+pub fn contents(path: &str) -> io::Result<Vec<u8>> {
+    let file = File::open(path, GENERIC_READ.0, SHARE_ALL, OPEN_EXISTING)?;
+    file.read_all().ok_or_else(|| io::ErrorKind::Other.into())
+}
+
+#[cfg(test)]
 pub fn read(path: &str) -> Option<Vec<u8>> {
-    File::open(path, GENERIC_READ.0, SHARE_ALL, OPEN_EXISTING)?.read_all()
+    contents(path).ok()
 }
 
 /// Creates or replaces `path` with `data`.
 pub fn write(path: &str, data: &[u8]) -> bool {
-    let Some(file) = File::open(path, GENERIC_WRITE.0, SHARE_ALL, CREATE_ALWAYS) else { return false };
+    let Ok(file) = File::open(path, GENERIC_WRITE.0, SHARE_ALL, CREATE_ALWAYS) else { return false };
     let mut rest = data;
     while !rest.is_empty() {
         let mut n = 0u32;
@@ -236,6 +243,22 @@ mod tests {
         assert_eq!(read(&path).as_deref(), Some(&b"verified"[..]));
         assert_eq!(file.read_all().as_deref(), Some(&b"verified"[..]));
         drop(file);
+        remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_that_is_not_there_is_told_from_one_that_does_not_open() {
+        let root = scratch("unread");
+        create_dirs(&root).unwrap();
+        let kind = |path: &str| contents(path).unwrap_err().kind();
+        assert_eq!(kind(&format!("{root}\\nothing")), io::ErrorKind::NotFound);
+        assert_eq!(kind(&format!("{root}\\nowhere\\nothing")), io::ErrorKind::NotFound);
+        let path = format!("{root}\\settings.ini");
+        assert!(write(&path, b"voice=demon"));
+        let held = File::open(&path, GENERIC_READ.0, FILE_SHARE_MODE(0), OPEN_EXISTING).unwrap();
+        assert_ne!(kind(&path), io::ErrorKind::NotFound);
+        drop(held);
+        assert_eq!(contents(&path).unwrap(), b"voice=demon");
         remove_dir_all(&root);
     }
 

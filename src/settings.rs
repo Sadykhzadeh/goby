@@ -1,5 +1,8 @@
 //! Remembers the last devices and voice in %APPDATA%\Goby\settings.ini (plain key=value).
 
+use std::io;
+use std::time::Duration;
+
 // The website builds this file too; it keeps its settings in the page, not in files.
 #[cfg(windows)]
 use crate::files;
@@ -54,6 +57,9 @@ pub struct Settings {
     pub window: Option<Placement>,
     /// Lines with keys this version does not know, from a newer one: saved as they were read.
     pub unknown: String,
+    /// There is a settings.ini, but it could not be read. These are the defaults then, and
+    /// saving them would replace what it holds.
+    pub unread: bool,
 }
 
 /// The window's normal (not maximised) rectangle in screen pixels, and whether it was
@@ -158,6 +164,7 @@ impl Default for Settings {
             lang: "auto".into(),
             window: None,
             unknown: String::new(),
+            unread: false,
         }
     }
 }
@@ -355,6 +362,20 @@ fn fixed(buf: &mut [u8; 48], mut n: u64, places: usize) -> &str {
     std::str::from_utf8(&buf[i..]).unwrap_or_default()
 }
 
+/// Tries up to `times` times, 20 ms apart, while a file is there but does not open. An antivirus
+/// or a sync client looks into a file that has just changed and keeps others out meanwhile.
+fn retry<T>(times: usize, mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut result = attempt();
+    for _ in 1..times {
+        if !result.as_ref().is_err_and(|e| e.kind() != io::ErrorKind::NotFound) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        result = attempt();
+    }
+    result
+}
+
 #[cfg(windows)]
 fn path() -> Option<String> {
     Settings::dir().map(|d| format!("{d}\\settings.ini"))
@@ -478,9 +499,22 @@ impl Settings {
         }
     }
 
+    /// The settings from what reading the file gave: the defaults when there is none yet.
+    fn from_file(read: io::Result<Vec<u8>>) -> Settings {
+        match read {
+            Ok(bytes) => Settings::parse_bytes(&bytes),
+            Err(e) => Settings { unread: e.kind() != io::ErrorKind::NotFound, ..Settings::default() },
+        }
+    }
+
+    /// What to write to the file, if it may be replaced.
+    fn to_file(&self) -> Option<String> {
+        (!self.unread).then(|| self.render())
+    }
+
     #[cfg(windows)]
     pub fn load() -> Settings {
-        path().and_then(|p| files::read(&p)).map_or_else(Settings::default, |b| Settings::parse_bytes(&b))
+        path().map_or_else(Settings::default, |p| Settings::from_file(retry(25, || files::contents(&p))))
     }
 
     #[cfg(windows)]
@@ -494,10 +528,11 @@ impl Settings {
     /// fails part way, on a full disk for one, leaves no temp file either.
     #[cfg(windows)]
     fn save_in(&self, dir: &str) {
+        let Some(text) = self.to_file() else { return };
         let _ = files::create_dirs(dir);
         let p = format!("{dir}\\settings.ini");
         let tmp = format!("{p}.tmp");
-        if !files::write(&tmp, self.render().as_bytes()) || files::rename(&tmp, &p).is_err() {
+        if !files::write(&tmp, text.as_bytes()) || files::rename(&tmp, &p).is_err() {
             files::remove_file(&tmp);
         }
     }
@@ -518,6 +553,35 @@ mod tests {
         assert!(!crate::files::exists(&format!("{dir}\\settings.ini.tmp")));
         assert!(crate::files::exists(&format!("{dir}\\settings.ini")));
         crate::files::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_that_does_not_open_is_not_replaced_by_the_defaults() {
+        let locked = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let s = Settings::from_file(Err(locked()));
+        assert_eq!(s.to_file(), None, "favorites, saved voices and programs would be gone");
+        assert_eq!(Settings { unread: false, ..s }, Settings::default());
+
+        let first = Settings::from_file(Err(io::ErrorKind::NotFound.into()));
+        assert_eq!(first.to_file(), Some(Settings::default().render()), "a first start saves");
+        let read = Settings::from_file(Ok(b"voice=demon\n".to_vec()));
+        assert_eq!(read.to_file(), Some(Settings { voice: "demon".into(), ..Settings::default() }.render()));
+    }
+
+    #[test]
+    fn a_file_that_opens_a_moment_later_is_waited_for() {
+        let tries = |opens_at: usize, kind: io::ErrorKind| {
+            let mut n = 0;
+            let result = retry(4, || {
+                n += 1;
+                if n == opens_at { Ok(n) } else { Err(kind.into()) }
+            });
+            (result.ok(), n)
+        };
+        assert_eq!(tries(1, io::ErrorKind::PermissionDenied), (Some(1), 1));
+        assert_eq!(tries(3, io::ErrorKind::PermissionDenied), (Some(3), 3));
+        assert_eq!(tries(9, io::ErrorKind::PermissionDenied), (None, 4));
+        assert_eq!(tries(3, io::ErrorKind::NotFound), (None, 1), "no file yet is an answer");
     }
 
     #[test]
@@ -551,6 +615,7 @@ mod tests {
             lang: "ru".into(),
             window: Some(Placement { x: -1500, y: 40, w: 1000, h: 720, maximized: true }),
             unknown: "future=1\n".into(),
+            unread: false,
         };
         assert_eq!(Settings::parse(&s.render()), s);
     }
@@ -1026,6 +1091,7 @@ mod tests {
             lang: "ru".into(),
             window: Some(Placement { x: -1500, y: 40, w: 1000, h: 720, maximized: true }),
             unknown: "future=1\n".into(),
+            unread: false,
         }
     }
 
