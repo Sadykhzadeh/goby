@@ -235,6 +235,11 @@ const TEXTS: &[(&str, &str, &str)] = &[
         "Микрофон не разрешён, так что пока слушать нечего.",
     ),
     ("js.nomic", "No microphone was found on this device.", "На этом устройстве нет микрофона."),
+    (
+        "js.lost",
+        "The microphone went away: it was unplugged, or its permission was taken back.",
+        "Микрофон пропал: его отключили или отозвали разрешение.",
+    ),
     ("js.failed", "The voices could not start here: ", "Голоса не удалось запустить: "),
     ("js.loadfail", "The voices could not load here: ", "Голоса не удалось загрузить: "),
     // Setup.

@@ -346,12 +346,60 @@ test("a sample that never answers is given up on, and the next press asks again"
   assert.equal(fetches.length, 2, "the next press asks for the sample again");
 });
 
+// Starts live.js on stand-ins for the browser's audio, and gives back what it returns, the
+// microphone's track, the worklet's node, and what the page was told of an end.
+async function startLive({ sample = null } = {}) {
+  const source = readFileSync(join(docs, "live.js"), "utf8")
+    .replace(/^export /gm, "")
+    .replaceAll("import.meta.url", '"https://goby.azer.one/live.js"');
+  const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {} };
+  const audioNode = () => ({ connect: to => to, start() {}, gain: param });
+  const audio = {
+    audioWorklet: { addModule: async () => {} },
+    resume: async () => {},
+    close: async () => {},
+    createMediaStreamSource: audioNode,
+    createBufferSource: audioNode,
+    createGain: audioNode,
+    createAnalyser: audioNode,
+  };
+  const track = { stop: () => (track.stopped = true), getSettings: () => ({}) };
+  const ended = [];
+  let node;
+  const ctx = {
+    AudioWorkletNode: class {
+      constructor() {
+        node = Object.assign(this, audioNode(), { port: { postMessage() {} } });
+        setImmediate(() => this.port.onmessage({ data: { ready: true } }));
+      }
+    },
+    navigator: { mediaDevices: { getUserMedia: async () => ({ getAudioTracks: () => [track], getTracks: () => [track] }) } },
+    setTimeout: () => 0,
+    URL,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(source, ctx, { filename: "live.js" });
+  const live = await ctx.start(audio, new ArrayBuffer(0), sample, why => ended.push(why));
+  return { live, track, node, ended };
+}
+
+test("a microphone that goes away under the voice is reported", async () => {
+  const { live, track, ended } = await startLive();
+  assert.deepEqual(ended, []);
+  track.onended();
+  assert.deepEqual(ended, ["lost"]);
+  live.stop();
+  assert.equal(track.stopped, true);
+});
+
 // Opens the window with a stand-in for goby.wasm whose exports note their calls, and gives back
 // the canvas's listeners. `answers` says what an export returns. `fire` sends an event and says
 // which calls it made and whether the page was kept from acting on it.
-async function openWindow(answers = {}) {
+// `audio` stands in for live.js, whose start gives back what it returns.
+async function openWindow(answers = {}, audio) {
   const source = readFileSync(join(docs, "window.js"), "utf8")
     .replace(/^export /gm, "")
+    .replace('import("./live.js")', "liveModule")
     .replaceAll("import.meta.url", '"https://goby.azer.one/window.js"');
   const calls = [];
   let imports;
@@ -383,7 +431,7 @@ async function openWindow(answers = {}) {
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000 }),
     };
   };
-  const elements = { texts: { textContent: "{}" } };
+  const elements = { texts: { textContent: readFileSync(join(docs, "index.html"), "utf8").match(/id="texts">([\s\S]*?)<\/script>/)[1] } };
   const canvas = element();
   const document = {
     ...element(),
@@ -396,7 +444,8 @@ async function openWindow(answers = {}) {
   const exports = new Proxy({ memory }, {
     get: (known, name) => known[name] ?? ((...args) => {
       calls.push([name, ...args]);
-      return answers[name] ?? 0;
+      const answer = answers[name] ?? 0;
+      return typeof answer === "function" ? answer(...args) : answer;
     }),
   });
   const ctx = {
@@ -408,12 +457,17 @@ async function openWindow(answers = {}) {
     fetch: () => Promise.resolve({ ok: false, status: 404 }),
     visualViewport: undefined,
     devicePixelRatio: 1,
+    liveModule: { start: audio },
+    AudioWorkletNode: class {},
+    AudioContext: class { close() {} },
+    navigator: { mediaDevices: { getUserMedia() {} } },
     AbortSignal,
     URL,
     TextDecoder,
     TextEncoder,
     console,
   };
+  ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(source, ctx, { filename: "window.js" });
   await vm.runInContext("open(new ArrayBuffer(0))", ctx);
@@ -434,7 +488,7 @@ async function openWindow(answers = {}) {
     imports.env.menu(0, written, checked, 0, 0);
     return elements.menu;
   };
-  return { calls, canvas, document, fire, menu, press };
+  return { calls, canvas, ctx, document, elements, fire, menu, press };
 }
 
 test("the window's keys are numbered alike in window.js and in the wasm", async () => {
@@ -614,6 +668,46 @@ test("the window forgets its place when the keyboard moves on, not when its tab 
   assert.equal(blurred(), true, "Tab went on to the next link");
   document.getElementById("menu").hidden = false;
   assert.equal(blurred(), false, "the menu took the focus");
+});
+
+// The window with "Hear myself" in the wasm's place: what the page asks for is what it wants.
+async function openLive() {
+  let hears = false;
+  const starts = [];
+  const opened = await openWindow(
+    { ui_monitor: on => (hears = on), ui_wants: () => Number(hears) },
+    async (_ac, _bytes, _sample, ended) => {
+      const started = { ended, stopped: false, set() {}, stop: () => (started.stopped = true) };
+      starts.push(started);
+      return started;
+    },
+  );
+  const settle = () => new Promise(done => setImmediate(done));
+  const toggle = async () => {
+    vm.runInContext("toggle()", opened.ctx);
+    await settle();
+  };
+  const { elements } = opened;
+  const shown = () => [elements["try-label"].textContent, elements["try-note"].textContent];
+  return { starts, toggle, shown, hears: () => hears };
+}
+
+test("the page says so when the microphone goes away, and the next press starts it again", async () => {
+  const { starts, toggle, shown, hears } = await openLive();
+  await toggle();
+  assert.match(shown()[1], /^Listening/);
+  starts[0].ended("lost");
+  assert.deepEqual(shown(), [
+    "Try it with your microphone",
+    "The microphone went away: it was unplugged, or its permission was taken back.",
+  ]);
+  assert.equal(starts[0].stopped, true);
+  assert.equal(hears(), false, "the window still shows Hear myself on");
+  await toggle();
+  assert.match(shown()[1], /^Listening/);
+  // The old microphone has no say over the new one.
+  starts[0].ended("lost");
+  assert.match(shown()[1], /^Listening/);
 });
 
 test("the hero's pause control holds the voices, and a second press turns them again", () => {

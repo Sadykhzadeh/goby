@@ -236,7 +236,8 @@ async function begin() {
   const ac = new AudioContext({ latencyHint: "interactive" });
   note.textContent = source === "mic" ? T.asking : T["sample.note"];
   try {
-    const started = await (await import("./live.js")).start(ac, bytes, source === "sample" ? sampleBuf : null);
+    const { start } = await import("./live.js");
+    const started = await start(ac, bytes, source === "sample" ? sampleBuf : null, why => mine === run && failed(T[why]));
     if (mine !== run) return started.stop();
     audio = started;
     sent = "";

@@ -2,13 +2,17 @@
 // mic.rs and the recipes in voices.rs, in the goby.wasm the window already runs on) works
 // in an AudioWorklet between a source and the visitor's headphones. The source is the
 // microphone, or, given a decoded `sample`, that recording on a loop; the sample never
-// touches the microphone, so it never asks for it.
-export async function start(ctx, bytes, sample) {
+// touches the microphone, so it never asks for it. `ended` is called with "lost" if the
+// microphone goes away under the voice.
+export async function start(ctx, bytes, sample, ended) {
   await ctx.audioWorklet.addModule(new URL("worklet.js", import.meta.url));
   // Raw sound: the browser's echo cancelling and noise suppression would fight the effects.
   const stream = sample ? null : await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1, latency: 0 },
   });
+  const track = stream?.getAudioTracks()[0];
+  // Unplugged, or its permission taken back; stopping it here does not count.
+  if (track) track.onended = () => ended("lost");
   try {
     // A context made outside a click can stay suspended; the page resumes it on the next one.
     await Promise.race([ctx.resume().catch(() => {}), new Promise(done => setTimeout(done, 1500))]);
@@ -40,7 +44,6 @@ export async function start(ctx, bytes, sample) {
     master.gain.setValueAtTime(0, now);
     master.gain.linearRampToValueAtTime(1, now + 0.03);
     if (sample) input.start();
-    const track = stream?.getAudioTracks()[0];
     return {
       rate: ctx.sampleRate,
       set: params => node.port.postMessage(params),
