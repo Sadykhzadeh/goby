@@ -96,7 +96,7 @@ settings.updates.desc = Once a day, only releases the author signed
 # Updates
 update.out = Goby {version} is out
 update.downloading = Downloading and checking the signature…
-update.failed = Could not download a file that matches the signature. Try again later
+update.failed = Could not download and start a file that matches the signature. Try again later
 update.install = Install: the file is checked against the author's signature
 update.download = Download it from the releases page
 update.notify = A new version is out. Open Goby to update.

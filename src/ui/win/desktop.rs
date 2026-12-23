@@ -253,7 +253,9 @@ impl Host for Desktop {
         match link {
             Link::Author => self.shell_open(w!("https://azer.one")),
             Link::Cable => self.shell_open(w!("https://vb-audio.com/Cable/")),
-            Link::Downloads => install::launch(w!("explorer.exe"), "shell:Downloads", None, SW_SHOWNORMAL),
+            Link::Downloads => {
+                install::launch(w!("explorer.exe"), "shell:Downloads", None, SW_SHOWNORMAL);
+            }
         }
     }
 

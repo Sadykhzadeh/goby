@@ -468,14 +468,14 @@ fn remove_folder_after_exit() {
 
 /// Starts a program and leaves it running. Through the shell rather than std::process,
 /// whose process plumbing would add about 30 KB to the executable for two launches.
-/// The arguments reach the program verbatim.
-pub fn launch(file: impl windows::core::Param<PCWSTR>, args: &str, dir: Option<&str>, show: SHOW_WINDOW_CMD) {
+/// The arguments reach the program verbatim. False when Windows did not start it, as when a
+/// policy or an antivirus forbids it.
+pub fn launch(file: impl windows::core::Param<PCWSTR>, args: &str, dir: Option<&str>, show: SHOW_WINDOW_CMD) -> bool {
     let args = HSTRING::from(args);
     let dir = dir.map(HSTRING::from);
     let dir = dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr()));
-    unsafe {
-        ShellExecuteW(None, w!("open"), file, &args, dir, show);
-    }
+    // Not a handle but a number: anything up to 32 is an error.
+    unsafe { ShellExecuteW(None, w!("open"), file, &args, dir, show).0 as isize > 32 }
 }
 
 /// Removes the previous version an update moved aside, once it is no longer running.

@@ -124,14 +124,13 @@ impl Win {
     /// its place and starts it again; the file stays locked against writes until then.
     pub(super) fn update_ready(&mut self) {
         let Some(done) = self.host.inbox.lock().ok().and_then(|mut i| i.downloaded.take()) else { return };
-        let Some((path, lock)) = done else {
+        // The lock goes at the end of the closure, once the installer has started.
+        let started = done
+            .is_some_and(|(path, _lock)| install::launch(&HSTRING::from(path), "--install --run", None, SW_SHOWNORMAL));
+        if !started {
             self.updating = Updating::Failed;
             self.dirty = true;
-            return;
-        };
-        let exe = HSTRING::from(path.as_str());
-        install::launch(&exe, "--install --run", None, SW_SHOWNORMAL);
-        drop(lock);
+        }
     }
 }
 
