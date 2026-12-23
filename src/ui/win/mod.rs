@@ -351,9 +351,9 @@ fn repeated(lp: LPARAM) -> bool {
     lp.0 & (1 << 30) != 0
 }
 
-/// Whether a Shift key is held down right now.
-fn shift_held() -> bool {
-    unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 }
+/// Whether `key` is held down right now.
+fn held(key: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(key.0 as i32) < 0 }
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -434,17 +434,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 app.wheel(at, ((wp.0 >> 16) & 0xffff) as i16 as f32 / 120.0);
                 LRESULT(0)
             }
-            WM_KEYDOWN => match key_of(wp.0 as u16, shift_held(), repeated(lp)).map(|k| app.key(k)) {
-                Some(KeyAction::Menu(popup)) => {
-                    // As for a click: the menu runs its own loop, then its answer goes back in.
-                    let chosen = show_popup(&popup, hwnd, app.dpi);
-                    let Some(app) = app_of(hwnd) else { return LRESULT(0) };
-                    app.menu_done(popup.pick, chosen);
-                    LRESULT(0)
+            // Ctrl+S and the like are other programs' shortcuts, not this window's keys.
+            WM_KEYDOWN if !held(VK_CONTROL) => {
+                match key_of(wp.0 as u16, held(VK_SHIFT), repeated(lp)).map(|k| app.key(k)) {
+                    Some(KeyAction::Menu(popup)) => {
+                        // As for a click: the menu runs its own loop, then its answer goes back in.
+                        let chosen = show_popup(&popup, hwnd, app.dpi);
+                        let Some(app) = app_of(hwnd) else { return LRESULT(0) };
+                        app.menu_done(popup.pick, chosen);
+                        LRESULT(0)
+                    }
+                    Some(KeyAction::Handled) => LRESULT(0),
+                    _ => DefWindowProcW(hwnd, msg, wp, lp),
                 }
-                Some(KeyAction::Handled) => LRESULT(0),
-                _ => DefWindowProcW(hwnd, msg, wp, lp),
-            },
+            }
             WM_GETMINMAXINFO => {
                 let info = &mut *(lp.0 as *mut MINMAXINFO);
                 let style = WINDOW_STYLE(GetWindowLongW(hwnd, GWL_STYLE) as u32);
