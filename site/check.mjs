@@ -1,6 +1,7 @@
 // Checks the built website in docs/: links and the files they name, the parts of a page that
 // lay out or read badly without a browser, the metadata of each page, and that every page has
-// its twin in the other language. Plain Node, no dependencies.
+// its twin in the other language. Also the Markdown files and the app's translations in lang/.
+// Plain Node, no dependencies.
 //
 //   node site/check.mjs [docs]
 //
@@ -505,6 +506,56 @@ export function checkMarkdown(repoArg) {
   return findings;
 }
 
+// ---- The app's texts: lang/*.lang, each against en.lang ----
+
+// The `key = text` lines of a language file, read as src/lang.rs reads them, and the lines that
+// are neither that, nor a comment, nor empty.
+export function parseLang(text) {
+  const entries = [];
+  const stray = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq < 0) stray.push(line);
+    else entries.push([line.slice(0, eq).trim(), line.slice(eq + 1).trim()]);
+  }
+  return { entries, stray };
+}
+
+// The app's own tests hold the files to the same rules, but build only on Windows.
+export function checkLanguages(repoArg) {
+  const dir = join(resolve(repoArg), "lang");
+  const findings = [];
+  const placeholders = text => [...text.matchAll(/\{([^}]*)\}/g)].map(m => m[0]).sort().join(" ");
+  const breaks = text => text.split("\\n").length - 1;
+  const files = readdirSync(dir).filter(f => f.endsWith(".lang")).sort();
+  const parsed = new Map(files.map(f => [f, parseLang(readFileSync(join(dir, f), "utf8"))]));
+  const english = new Map(parsed.get("en.lang").entries);
+  const listed = readFileSync(join(resolve(repoArg), "src", "lang.rs"), "utf8");
+  for (const [file, { entries, stray }] of parsed) {
+    const bad = msg => findings.push(`lang/${file}: ${msg}`);
+    if (!listed.includes(`file!("${file.replace(".lang", "")}")`)) bad("not in LANGUAGES of src/lang.rs, so Goby does not offer it");
+    for (const line of stray) bad(`"${line}" is not key = text`);
+    const seen = new Set();
+    for (const [key, text] of entries) {
+      if (seen.has(key)) bad(`${key} is there twice`);
+      seen.add(key);
+      const en = english.get(key);
+      if (en === undefined) {
+        bad(`${key} is not in en.lang`);
+        continue;
+      }
+      if (!text) bad(`${key} is empty`);
+      else if (placeholders(text) !== placeholders(en)) {
+        bad(`${key} has the placeholders "${placeholders(text)}", en.lang has "${placeholders(en)}"`);
+      } else if (breaks(text) !== breaks(en)) bad(`${key} breaks lines differently from en.lang`);
+    }
+    for (const key of english.keys()) if (!seen.has(key)) bad(`${key} is missing`);
+  }
+  return findings;
+}
+
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const dir = process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), "..", "docs");
   const isDir = p => existsSync(p) && statSync(p).isDirectory();
@@ -512,11 +563,12 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     console.error(`site check: ${dir} is not the docs folder of a repository with a README.md (usage: node site/check.mjs [docs])`);
     process.exit(1);
   }
-  const findings = [...checkSite(dir), ...checkMarkdown(join(resolve(dir), ".."))];
+  const repo = join(resolve(dir), "..");
+  const findings = [...checkSite(dir), ...checkMarkdown(repo), ...checkLanguages(repo)];
   if (findings.length) {
     for (const f of findings) console.error(f);
-    console.error(`${findings.length} problem(s) in the site and its documents`);
+    console.error(`${findings.length} problem(s) in the site, its documents and the translations`);
     process.exit(1);
   }
-  console.log(`site check: ok (${dir}, README.md and docs/*.md)`);
+  console.log(`site check: ok (${dir}, README.md, docs/*.md and lang/*.lang)`);
 }

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
-import { anchorsOf, cargoCommandsIn, checkMarkdown, checkSite, linksIn, namesIn, parse, proseLines, repoPathsIn, slug } from "./check.mjs";
+import { anchorsOf, cargoCommandsIn, checkLanguages, checkMarkdown, checkSite, linksIn, namesIn, parse, parseLang, proseLines, repoPathsIn, slug } from "./check.mjs";
 
 const page = ({ lang = "en", body = "", head = "" } = {}) => {
   const root = lang === "ru" ? "../" : "";
@@ -683,6 +683,63 @@ for (const [name, text, expected] of docProblems) {
 
 test("the project's own Markdown passes", () => {
   assert.deepEqual(checkMarkdown(fileURLToPath(new URL("..", import.meta.url))), []);
+});
+
+// ---- The translations ----
+
+test("a language file is read as the app reads it", () => {
+  assert.deepEqual(parseLang("# a = comment\n  a = x\\ny \r\nb=2 = 3\n\nno equals sign\n"), {
+    entries: [["a", "x\\ny"], ["b", "2 = 3"]],
+    stray: ["no equals sign"],
+  });
+});
+
+// A repository with an English file, and a German one that has every text of it.
+function languages(edit) {
+  const dir = mkdtempSync(join(tmpdir(), "goby-lang-check-"));
+  const files = {
+    "src/lang.rs": '[("en", "English", file!("en")), ("de", "Deutsch", file!("de"))]',
+    "lang/en.lang": "# English\nupdate = Goby {version} is out\nrun = Run it\\nWithout installing\n",
+    "lang/de.lang": "# Deutsch\nupdate = Goby {version} ist da\nrun = Starten\\nOhne Installation\n",
+  };
+  edit?.(files);
+  try {
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, name)), { recursive: true });
+      writeFileSync(join(dir, name), text);
+    }
+    return checkLanguages(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a complete translation passes", () => {
+  assert.deepEqual(languages(), []);
+});
+
+const german = (from, to) => files => { files["lang/de.lang"] = files["lang/de.lang"].replace(from, to); };
+const translationProblems = [
+  ["a text that is missing", german(/^run.*\n/m, ""), /de\.lang: run is missing/],
+  ["a text English does not have", german(/$/, "gone = Weg\n"), /de\.lang: gone is not in en\.lang/],
+  ["a text that is there twice", german(/$/, "update = Goby {version}\n"), /de\.lang: update is there twice/],
+  ["a text left empty", german(/^update.*$/m, "update ="), /de\.lang: update is empty/],
+  ["a misspelt placeholder", german("{version}", "{verzion}"), /update has the placeholders "\{verzion\}", en\.lang has "\{version\}"/],
+  ["a line break that was lost", german("\\n", " "), /run breaks lines differently/],
+  ["a line that is not key = text", german(/$/, "Ohne Installation\n"), /"Ohne Installation" is not key = text/],
+  ["a file Goby does not offer", files => { files["lang/uk.lang"] = files["lang/de.lang"]; }, /uk\.lang: not in LANGUAGES/],
+];
+
+for (const [name, edit, expected] of translationProblems) {
+  test(`the translation check names ${name}`, () => {
+    const found = languages(edit);
+    assert.equal(found.length, 1, found.join("\n"));
+    assert.match(found[0], expected);
+  });
+}
+
+test("the app's own translations pass", () => {
+  assert.deepEqual(checkLanguages(fileURLToPath(new URL("..", import.meta.url))), []);
 });
 
 test("the command line says what it expects instead of a stack trace", () => {
