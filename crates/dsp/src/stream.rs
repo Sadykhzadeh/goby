@@ -81,8 +81,8 @@ pub struct Reader {
     s1: f32,
     target: f64,
     fill: f64,
-    /// Fill at which playback (re)starts: the target plus half a mic packet, so the ring
-    /// starts out at the top of its sawtooth rather than the bottom.
+    /// Fill at which playback (re)starts, and what is kept of a backlog: the target plus half a
+    /// mic packet, so the ring starts out at the top of its sawtooth rather than the bottom.
     start: f64,
     priming: bool,
     underruns: u32,
@@ -178,9 +178,11 @@ impl Reader {
             self.priming = false;
             self.cover_break();
         }
-        // After a long stall, throw away the backlog instead of playing it late.
+        // After a long stall, throw away the backlog instead of playing it late. As much stays as
+        // a start waits for: with only the target left, a packet just taken and the next one a
+        // whole packet away, the ring would run dry at once.
         if avail > self.target * 4.0 {
-            self.ring.skip((avail - self.target) as usize);
+            self.ring.skip((avail - self.start) as usize);
         }
         self.fill += (avail - self.fill) * 0.0005;
         // Proportional nudge, capped at ±0.5 %: inaudible, but enough for any real clock drift.
@@ -381,6 +383,20 @@ mod tests {
         assert!(out[out.len() - 4800..].iter().any(|s| s.abs() > 0.49), "the tone does not come back");
         let largest = largest_step(&out);
         assert!(largest < TONE_STEP * 1.5, "a stall steps the output by {largest}, the tone alone by {TONE_STEP}");
+    }
+
+    /// The output stops asking for 60 ms while packets keep coming in. Wherever between two of them
+    /// it comes back, the reader leaves out what is too old to play without running dry, and
+    /// is on its cushion again two seconds later.
+    #[test]
+    fn leaving_out_a_backlog_neither_runs_dry_nor_costs_latency() {
+        let (_, on_time) = play_tone(3, |_| true, |_| true);
+        for start in (24_000..24_480).step_by(32) {
+            let (_, r) = play_tone(3, |_| true, |t| !(start..start + RATE * 60 / 1000).contains(&t));
+            assert_eq!(r.underruns(), 0, "a stall at frame {start} runs the ring dry afterwards");
+            let late = r.queued() as f64 - on_time.queued() as f64;
+            assert!(late < 0.1 * r.target, "a stall at frame {start} still plays {late} frames late");
+        }
     }
 
     /// Capture that runs ahead of the reader fills the ring, then the newest samples are
