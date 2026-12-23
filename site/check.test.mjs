@@ -400,6 +400,73 @@ test("a worklet that fails while it plays is reported, for a sample too", async 
   }
 });
 
+// Builds the audio thread's side on a stand-in for goby.wasm that doubles every sample, and
+// gives back its processor and what it told the page.
+function startWorklet({ broken = false } = {}) {
+  const posted = [];
+  const wasm = { memory: { buffer: new ArrayBuffer(8192) }, calls: [] };
+  const block = () => new Float32Array(wasm.memory.buffer, 64, 1024);
+  const exports = {
+    memory: wasm.memory,
+    init: rate => (wasm.calls.push(["init", rate]), 64),
+    process: n => block().subarray(0, n).forEach((v, i, all) => (all[i] = v * 2)),
+    delay: () => 226,
+    set_voice: (...args) => wasm.calls.push(["set_voice", ...args]),
+    set_mic: (...args) => wasm.calls.push(["set_mic", ...args]),
+  };
+  let Processor;
+  const ctx = {
+    AudioWorkletProcessor: class {
+      port = { postMessage: data => posted.push({ ...data }) };
+    },
+    registerProcessor: (_, given) => (Processor = given),
+    sampleRate: 44100,
+    WebAssembly: {
+      Module: class {
+        static imports = () => [{ module: "env", name: "fill" }];
+        constructor() {
+          if (broken) throw new Error("not a wasm");
+        }
+      },
+      Instance: class {
+        exports = exports;
+      },
+    },
+    Float32Array,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(readFileSync(join(docs, "worklet.js"), "utf8"), ctx, { filename: "worklet.js" });
+  const worklet = new Processor({ processorOptions: { bytes: new ArrayBuffer(0) } });
+  // One quantum of `level` in, or of a source that has ended, and what comes out of two channels.
+  const run = level => {
+    const out = [new Float32Array(128).fill(9), new Float32Array(128).fill(9)];
+    const input = level === undefined ? [] : [new Float32Array(128).fill(level)];
+    return { goes: worklet.process([input], [out]), heard: out.map(channel => [...new Set(channel)]) };
+  };
+  return { worklet, wasm, posted, run };
+}
+
+test("the worklet runs the voice from the microphone to both ears", () => {
+  const { worklet, wasm, posted, run } = startWorklet();
+  assert.deepEqual(wasm.calls, [["init", 44100]]);
+  assert.deepEqual(posted, [{ ready: true }]);
+  worklet.port.onmessage({ data: { voice: 3, tone: -2, volume: 0.5, gain: 6, gate: NaN, mix: 0.25, enabled: 0 } });
+  assert.deepEqual(wasm.calls.slice(1), [["set_voice", 3, -2, 0.5], ["set_mic", 6, NaN, 0.25, 0]]);
+  assert.deepEqual(run(0.25), { goes: true, heard: [[0.5], [0.5]] });
+  // The wasm's memory grew, which leaves every view of it empty.
+  wasm.memory.buffer = structuredClone(wasm.memory.buffer, { transfer: [wasm.memory.buffer] });
+  assert.deepEqual(run(0.125).heard, [[0.25], [0.25]]);
+  assert.deepEqual(run().heard, [[0], [0]], "the last block goes on after the microphone ended");
+  for (let i = 3; i < 64; i++) run(0);
+  assert.deepEqual(posted.slice(1), [{ delay: 226 }], "the page is told how far the voice runs behind");
+});
+
+test("a worklet that cannot run the wasm says so and stops", () => {
+  const { posted, run } = startWorklet({ broken: true });
+  assert.deepEqual(posted, [{ error: "not a wasm" }]);
+  assert.equal(run(0.5).goes, false);
+});
+
 // Opens the window with a stand-in for goby.wasm whose exports note their calls, and gives back
 // the canvas's listeners. `answers` says what an export returns. `fire` sends an event and says
 // which calls it made and whether the page was kept from acting on it.
