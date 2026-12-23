@@ -191,7 +191,11 @@ impl<H: Host> App<H> {
         let text_w = s.w() - 48.0 - 72.0;
         let hear = tr!("quick.hear");
         g.text(hear, Font::Body, R::new(s.l + 48.0, s.t + 20.0, text_w, 22.0), Align::Start, th.text());
-        let mon = tr!("quick.hear.desc");
+        let mon = match &self.heard_on {
+            Some(output) => output,
+            None if self.settings.monitor && self.healthy => tr!("quick.hear.nowhere"),
+            None => tr!("quick.hear.desc"),
+        };
         g.text(mon, Font::Caption, R::new(s.l + 48.0, s.t + 42.0, text_w, 18.0), Align::Start, th.text_secondary());
         self.toggle(g, s.r - 60.0, s.t + 32.0, Switch::Monitor);
         self.hits.push((s.inset(4.0), Hit::Toggle(Switch::Monitor)));

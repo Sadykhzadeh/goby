@@ -287,6 +287,8 @@ pub struct App<H: Host> {
     cable_opened: bool,
     /// When a cable installed while Goby was open was found, to say so for a while.
     cable_found: Option<Duration>,
+    /// The output "Hear myself" plays on; none while it is off or there is nowhere to play.
+    heard_on: Option<String>,
     /// Re-read device names a moment after the elevated rename was started.
     recheck_at: Option<Duration>,
 
@@ -386,6 +388,7 @@ impl<H: Host> App<H> {
             recheck_at: None,
             cable_opened: false,
             cable_found: None,
+            heard_on: None,
             mouse: (-1.0, -1.0),
             hover: Hit::None,
             drag: None,
@@ -617,6 +620,7 @@ impl<H: Host> App<H> {
         // Release the devices before opening them again.
         self.host.stop();
         self.retry_at = None;
+        self.heard_on = None;
         let (Some(mic), Some(out)) = (self.inputs.get(self.input), self.outputs.get(self.output)) else {
             self.healthy = false;
             self.status = self.missing().into();
@@ -633,10 +637,14 @@ impl<H: Host> App<H> {
             self.settings.output = out.id.clone();
         }
         let mut targets = vec![out.id.clone()];
-        if self.settings.monitor
-            && let Some(d) = self.host.default_device(false).filter(|d| d.id != out.id)
-        {
-            targets.push(d.id);
+        if self.settings.monitor {
+            // Windows' default output. Installing the cable can make that the cable itself, where
+            // nobody hears anything: then the output in use, or the first one that is not it.
+            let real = |e: &Endpoint| self.cable.as_ref().is_none_or(|(play, _)| play.id != e.id);
+            let default = self.host.default_device(false);
+            let on = default.iter().chain([out]).chain(&self.outputs).find(|e| real(e));
+            targets.extend(on.map(|e| e.id.clone()).filter(|id| *id != out.id));
+            self.heard_on = on.map(|e| short(&e.name).to_string());
         }
         match self.host.start(&mic.id, self.settings.exclusive, &targets) {
             Ok(()) => {

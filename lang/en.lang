@@ -19,6 +19,7 @@ quick.pitch = Pitch
 quick.volume = Volume
 quick.hear = Hear myself
 quick.hear.desc = In your headphones
+quick.hear.nowhere = No headphones found
 shelf.all = All
 shelf.favorites = Favorites
 favorites.empty = Star a voice, or right-click it, to keep it here

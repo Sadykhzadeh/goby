@@ -18,6 +18,7 @@ quick.pitch = Тон
 quick.volume = Громкость
 quick.hear = Слышать себя
 quick.hear.desc = В ваших наушниках
+quick.hear.nowhere = Нет наушников
 shelf.all = Все
 shelf.favorites = Избранное
 favorites.empty = Отметьте голос звёздочкой или правой кнопкой мыши

@@ -738,3 +738,30 @@ fn a_voice_sent_past_the_cable_is_said_to_reach_no_program_and_leads_to_the_outp
         assert!(!drawn(&mut app).iter().any(|t| t == tr!("scope.aside")));
     }
 }
+
+/// Installing the cable can leave it as Windows' default output, and there "Hear myself" played
+/// to nobody.
+#[test]
+fn hearing_yourself_goes_to_a_real_output_when_the_cable_is_windows_default() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.host.faults.default_output = Some("cable-play");
+    app.flip(Switch::Monitor);
+    assert!(app.host.live, "the switch is on and nothing is heard");
+    assert!(drawn(&mut app).iter().any(|t| t == "Speakers"), "where it is heard is said");
+    app.flip(Switch::Monitor);
+    let (mut app, _) = window(Settings { output: "headphones".into(), ..demo::settings() }, false, WIDTH);
+    app.host.faults.default_output = Some("cable-play");
+    app.flip(Switch::Monitor);
+    assert!(drawn(&mut app).iter().any(|t| t == "Headphones"), "the chosen output is heard already");
+}
+
+#[test]
+fn hearing_yourself_with_no_output_but_the_cable_says_so() {
+    let mut host = DemoHost::default();
+    host.faults.away = vec!["speakers", "headphones"];
+    host.faults.default_output = Some("cable-play");
+    let s = Settings { monitor: true, ..demo::settings() };
+    let mut app = App::new(host, s, Theme::new(true, [0; 7]), 96.0);
+    assert!(app.healthy && !app.host.live);
+    assert!(drawn(&mut app).iter().any(|t| t == "No headphones found"));
+}

@@ -56,6 +56,8 @@ pub struct DemoHost {
 pub struct Faults {
     /// Endpoints, by id, that are not plugged in.
     pub away: Vec<&'static str>,
+    /// Windows' default output, by id, where it is not the headphones.
+    pub default_output: Option<&'static str>,
     /// Why no device opens, while there is a reason.
     pub refuse: Option<&'static str>,
     /// The device in use has just gone.
@@ -161,6 +163,10 @@ impl Host for DemoHost {
     }
 
     fn default_device(&mut self, capture: bool) -> Option<Endpoint> {
+        #[cfg(test)]
+        if let (false, Some(id)) = (capture, self.faults.default_output) {
+            return self.devices(false).into_iter().find(|e| e.id == id);
+        }
         Some(if capture { ep("mic", "Microphone") } else { ep("headphones", "Headphones") })
     }
 
