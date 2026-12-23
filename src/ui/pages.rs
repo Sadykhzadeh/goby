@@ -258,8 +258,15 @@ impl<H: Host> App<H> {
             let ms = write_decimal(self.latency.round());
             (trf!("scope.latency", &[("category", def.category.name()), ("ms", &ms)]), th.text_secondary())
         };
-        let line_r = R::new(r.l + 20.0, r.t + 40.0, text_w(420.0), 18.0);
-        g.text(&line, Font::Caption, line_r, Align::Start, color);
+        // What is wrong with a device ends in what to do about it, so it gets all the room there
+        // is, and a second line when that is not enough.
+        let line_r = R::new(r.l + 20.0, r.t + 40.0, text_w(if self.healthy { 420.0 } else { r.w() }), 18.0);
+        let (line, more) = if self.healthy { (&line[..], "") } else { break_line(g, &line, Font::Caption, line_r.w()) };
+        g.text(line, Font::Caption, line_r, Align::Start, color);
+        if !more.is_empty() {
+            let below = R { t: line_r.t + 16.0, b: line_r.b + 16.0, ..line_r };
+            g.text(more, Font::Caption, below, Align::Start, color);
+        }
         if let Some((_, to)) = unheard {
             // Not a stop for Tab: the rail's own item goes to the same page, and with one
             // control listed twice Tab would go back to the first and round again.
@@ -291,7 +298,8 @@ impl<H: Host> App<H> {
         self.hits.push((effect, Hit::Toggle(Switch::Effect)));
         self.stops.push((effect, Hit::Toggle(Switch::Effect)));
 
-        let area = R::new(r.l + 20.0, r.t + 64.0, r.w() - 40.0, r.h() - 76.0);
+        let top = r.t + if more.is_empty() { 64.0 } else { 80.0 };
+        let area = R { l: r.l + 20.0, t: top, r: r.r - 20.0, b: r.b - 12.0 };
         g.line(&trace(&self.raw, area), th.text_tertiary(), 1.2);
         g.line(&trace(&self.voiced, area), th.accent(), 2.0);
     }
@@ -537,4 +545,14 @@ impl<H: Host> App<H> {
         self.row_card(g, y, hit, glyph::UPDATE, &title, desc);
         *y += 20.0;
     }
+}
+
+/// `text` cut in two before the first word that does not fit into `w`; all of it, and nothing,
+/// when every word does.
+fn break_line<'a>(g: &dyn Canvas, text: &'a str, f: Font, w: f32) -> (&'a str, &'a str) {
+    if g.measure(text, f) <= w {
+        return (text, "");
+    }
+    let fits = text.match_indices(' ').take_while(|(at, _)| g.measure(&text[..*at], f) <= w).last();
+    fits.map_or((text, ""), |(at, _)| (&text[..at], &text[at + 1..]))
 }

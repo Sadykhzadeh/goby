@@ -1034,3 +1034,33 @@ fn every_notch_of_a_knob_is_saved_as_the_round_number_it_is() {
         }
     }
 }
+
+#[test]
+fn what_is_wrong_with_a_device_is_shown_whole() {
+    for ru in [false, true] {
+        for w in [MIN_W, 900.0, WIDTH] {
+            // Tuned, so the save button takes its share of the header.
+            let (mut app, _) = window(Settings { volume: 1.5, ..demo::settings() }, ru, w);
+            let troubles = [
+                tr!("status.no_mic"),
+                tr!("status.no_output"),
+                tr!("status.lost"),
+                tr!("error.no_answer"),
+                tr!("error.in_use"),
+                tr!("error.unplugged"),
+            ];
+            for status in troubles {
+                (app.healthy, app.status) = (false, status.into());
+                let g = Record::default();
+                app.draw(&g);
+                let texts = g.texts.borrow();
+                let at = texts.iter().position(|(t, _)| status.starts_with(t.as_str())).expect("the status is drawn");
+                let lines = if texts[at].0 == status { &texts[at..=at] } else { &texts[at..at + 2] };
+                assert_eq!(lines.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(" "), status);
+                for (t, r) in lines {
+                    assert!(g.measure(t, Font::Caption) <= r.w(), "{w} ru={ru}: {t:?} is cut off");
+                }
+            }
+        }
+    }
+}
