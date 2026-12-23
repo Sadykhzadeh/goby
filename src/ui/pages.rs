@@ -344,7 +344,10 @@ impl<H: Host> App<H> {
         self.gallery_scroll.target = self.gallery_scroll.target.min(self.gallery_max);
         let scroll = self.gallery_scroll.value.min(self.gallery_max);
 
-        let mut ring = None;
+        // The keyboard's ring goes round the chosen tile, or round them all when it is on another
+        // shelf: the first arrow then picks the first of these.
+        let focused = self.keyboard && self.focus == Hit::Gallery;
+        let mut ring = (focused && !list.iter().any(|f| self.is_chosen(*f))).then_some(self.lay.gallery);
         g.clip(self.lay.gallery);
         if !list.is_empty() {
             self.stops.push((self.lay.gallery, Hit::Gallery));
@@ -369,7 +372,7 @@ impl<H: Host> App<H> {
             g.fill(r, 4.0, if hovered { th.control_hover() } else { th.card() });
             if selected {
                 g.stroke(r, 4.0, th.accent(), 2.0);
-                if self.keyboard && self.focus == Hit::Gallery {
+                if focused {
                     ring = Some(r);
                 }
             } else {
@@ -429,7 +432,7 @@ impl<H: Host> App<H> {
             g.text(second, Font::Body, R::new(l, t + 26.0, w, 22.0), Align::Start, th.text_secondary());
         }
         g.unclip();
-        // Around the tile, so it needs room past the gallery's own edge.
+        // Around the tile or the pane, so it needs room past the gallery's own edge.
         if let Some(r) = ring {
             g.clip(self.lay.gallery.inset(-controls::RING));
             self.focus_ring(g, r, 4.0);

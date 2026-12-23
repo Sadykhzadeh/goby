@@ -512,15 +512,17 @@ fn tab_reaches_the_sliders_scrolled_out_of_the_settings_page() {
     assert!(slider.t >= pane.t && slider.b <= pane.b, "{slider:?} is outside {pane:?}");
 }
 
+/// The keyboard's focus ring as drawn now, and the clip it is drawn under.
+fn ring(app: &mut App<DemoHost>) -> (R, Option<R>) {
+    let g = Record::default();
+    app.draw(&g);
+    let text = app.theme.text();
+    let found = g.strokes.borrow().iter().find(|(_, c, _)| *c == text).map(|(r, _, clip)| (*r, *clip));
+    found.expect("a ring")
+}
+
 #[test]
 fn the_focus_ring_stays_inside_its_pane_and_is_whole_at_the_edge() {
-    let ring = |app: &mut App<DemoHost>| {
-        let g = Record::default();
-        app.draw(&g);
-        let text = app.theme.text();
-        let found = g.strokes.borrow().iter().find(|(_, c, _)| *c == text).map(|(r, _, clip)| (*r, *clip));
-        found.expect("a ring")
-    };
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     app.still = true;
     // The first tile sits in the corner of the gallery, and its ring lies just outside it.
@@ -866,4 +868,22 @@ fn the_gallery_keys_wait_for_the_gallery_while_the_keyboard_is_on_another_contro
     app.draw(&Record::default());
     assert!(matches!(app.key(Key::End), KeyAction::Handled));
     assert_ne!(plays(&app), before);
+}
+
+#[test]
+fn the_ring_shows_on_the_gallery_wherever_the_chosen_voice_is() {
+    let (mut app, _) = window(Settings { voice: "talkbox".into(), ..demo::settings() }, false, WIDTH);
+    app.still = true;
+    app.shelf = Shelf::All;
+    app.draw(&Record::default());
+    // The last voice of all is far below the first rows.
+    tab_to(&mut app, Hit::Gallery);
+    app.tick();
+    let (r, _) = ring(&mut app);
+    let gallery = app.lay.gallery;
+    assert!(r.t >= gallery.t - controls::RING && r.b <= gallery.b + controls::RING, "{r:?} is out of view");
+    // On a shelf without it the whole gallery has the ring.
+    app.shelf = Shelf::Group(Category::Creatures);
+    let (r, _) = ring(&mut app);
+    assert_eq!(r, gallery.inset(-controls::RING));
 }

@@ -321,6 +321,12 @@ impl<H: Host> App<H> {
         self.focus = next;
         self.keyboard = true;
         self.dirty = true;
+        // The gallery's ring is on its chosen tile, which the wheel may have taken out of view.
+        if next == Hit::Gallery
+            && let Some(n) = self.filtered().iter().position(|f| self.is_chosen(*f))
+        {
+            self.reveal_tile(n);
+        }
         // The rail is beside the pages, never scrolled; the rows of a page may be.
         let at = self.stops.iter().find(|(_, h)| *h == next).map(|(r, _)| *r);
         if let (Some(r), false) = (at, matches!(next, Hit::Nav(_))) {
@@ -533,15 +539,19 @@ impl<H: Host> App<H> {
         if Some(next) != pos {
             self.choose(list[next], false);
         }
-        // Keep the selection in view.
-        let row = (next / self.lay.cols) as f32 * (TILE_H + TILE_GAP);
+        self.reveal_tile(next);
+        KeyAction::Handled
+    }
+
+    /// Scrolls the gallery until its tile `n` is in view.
+    fn reveal_tile(&mut self, n: usize) {
+        let row = (n / self.lay.cols) as f32 * (TILE_H + TILE_GAP);
         let a = &mut self.gallery_scroll;
         if row < a.target {
             a.target = row;
         } else if row + TILE_H > a.target + self.lay.gallery.h() {
             a.target = (row + TILE_H - self.lay.gallery.h()).min(self.gallery_max);
         }
-        KeyAction::Handled
     }
 
     pub fn hotkey(&mut self, action: Hotkey) {
