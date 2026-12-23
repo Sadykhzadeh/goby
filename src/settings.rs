@@ -155,14 +155,17 @@ impl Default for Settings {
     }
 }
 
-/// Comma-separated executable names, lower-cased, empty entries dropped. A file name can hold
-/// a comma or a percent sign, so `join` writes each as `%2C` or `%25` and this reads them back.
+/// Comma-separated executable names or voice ids, lower-cased, empty entries dropped and
+/// repeated ones kept once. A file name can hold a comma or a percent sign, so `join` writes
+/// each as `%2C` or `%25` and this reads them back.
 fn list(dst: &mut Vec<String>, v: &str) {
-    *dst = v
-        .split(',')
-        .map(|s| s.trim().replace("%2C", ",").replace("%25", "%").to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
-        .collect();
+    dst.clear();
+    for s in v.split(',') {
+        let s = s.trim().replace("%2C", ",").replace("%25", "%").to_ascii_lowercase();
+        if !s.is_empty() && !dst.contains(&s) {
+            dst.push(s);
+        }
+    }
 }
 
 fn join(items: &[String]) -> String {
@@ -523,6 +526,13 @@ mod tests {
         let text = s.render();
         assert!(text.contains("\nrouted=my%2C app.exe,100%25.exe,%252c.exe\n"), "{text}");
         assert_eq!(Settings::parse(&text), s);
+    }
+
+    #[test]
+    fn a_name_listed_twice_is_kept_once_where_it_came_first() {
+        let s = Settings::parse("routed=cs2.exe,obs64.exe,CS2.exe,cs2.exe\nfavorites=robot,demon,Robot\n");
+        assert_eq!(s.routed, ["cs2.exe", "obs64.exe"]);
+        assert_eq!(s.favorites, ["robot", "demon"]);
     }
 
     #[test]
