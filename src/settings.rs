@@ -532,7 +532,7 @@ impl Settings {
         let _ = files::create_dirs(dir);
         let p = format!("{dir}\\settings.ini");
         let tmp = format!("{p}.tmp");
-        if !files::write(&tmp, text.as_bytes()) || files::rename(&tmp, &p).is_err() {
+        if !files::write(&tmp, text.as_bytes()) || retry(4, || files::rename(&tmp, &p)).is_err() {
             files::remove_file(&tmp);
         }
     }
