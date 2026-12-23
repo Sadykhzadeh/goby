@@ -5,7 +5,7 @@ use std::f32::consts::PI;
 
 use crate::formant::FormantShifter;
 use crate::fx::{
-    Biquad, Compressor, Crusher, Delay, Dropout, Echo, Envelope, Lfo, Modulated, Noise, Reverb, Roger, Shape, Vocoder,
+    Biquad, Compressor, Crusher, Delay, Dropout, Echo, Lfo, Modulated, Noise, Reverb, Roger, Shape, Talk, Vocoder,
     Wander, ratio,
 };
 use crate::mic::limit_at;
@@ -450,7 +450,7 @@ pub struct Voice {
     bass: Biquad,
     squash: Compressor,
     crusher: Crusher,
-    envelope: Envelope,
+    talk: Talk,
     dropout: Dropout,
     roger: Roger,
     echo: Echo,
@@ -490,7 +490,7 @@ impl Voice {
             bass: Biquad::default(),
             squash: Compressor::new(sr),
             crusher: Crusher::default(),
-            envelope: Envelope::default(),
+            talk: Talk::new(sr),
             dropout: Dropout::new(sr),
             roger: Roger::new(sr),
             echo: Echo::new(sr),
@@ -533,7 +533,7 @@ impl Voice {
         self.flanger.clear();
         self.squash.clear();
         self.crusher.clear();
-        self.envelope.clear();
+        self.talk.clear();
         self.dropout.clear();
         self.roger.clear();
         self.echo.clear();
@@ -723,7 +723,7 @@ impl Voice {
                 x = self.crusher.process(x, r.crush_hz, r.crush_bits, sr);
             }
             if r.hiss > 0.0 {
-                let talking = self.envelope.next(dry, 0.01, 0.0005);
+                let talking = self.talk.next(dry);
                 x += self.noise.next() * r.hiss * (talking * 4.0).min(1.0);
             }
             if r.dropout > 0.0 {

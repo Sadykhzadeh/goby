@@ -11,6 +11,14 @@ pub fn clamp(x: f32, lo: f32, hi: f32) -> f32 {
     if x > hi { hi } else { x }
 }
 
+/// A one-pole smoothing factor picked by ear at 48 kHz, as the factor that takes as many
+/// milliseconds at `sample_rate`. At 48 kHz it comes back bit for bit.
+pub fn smoothing(at_48k: f32, sample_rate: f32) -> f32 {
+    let kept = 1.0 - at_48k;
+    // One minus the kept share, written so that the rounding of `kept` cancels out at 48 kHz.
+    at_48k + (kept - kept.powf(48_000.0 / sample_rate))
+}
+
 /// Sine LFO.
 #[derive(Clone, Copy, Default)]
 pub struct Lfo {
@@ -420,6 +428,8 @@ pub struct Vocoder {
     analysis: Bank,
     synthesis: Bank,
     envelopes: [Envelope; 16],
+    attack: f32,
+    release: f32,
     phases: [f32; 3],
     sample_rate: f32,
 }
@@ -477,6 +487,8 @@ impl Vocoder {
             analysis: Bank::new(sample_rate),
             synthesis: Bank::new(sample_rate),
             envelopes: [Envelope::default(); 16],
+            attack: smoothing(0.05, sample_rate),
+            release: smoothing(0.002, sample_rate),
             phases: [0.0; 3],
             sample_rate,
         }
@@ -513,9 +525,10 @@ impl Vocoder {
         carrier /= voices as f32;
         let analysed = self.analysis.process(x);
         let carried = self.synthesis.process(carrier);
+        let (attack, release) = (self.attack, self.release);
         let mut out = 0.0;
         for i in 0..16 {
-            let level = self.envelopes[i].next(analysed[i], 0.05, 0.002);
+            let level = self.envelopes[i].next(analysed[i], attack, release);
             out += carried[i] * level;
         }
         out * 6.0
@@ -665,10 +678,34 @@ impl Dropout {
     }
 }
 
+/// How loud the speaker is, for sounds that come and go with speech: fast to notice a word,
+/// slow to let go of it.
+pub struct Talk {
+    env: Envelope,
+    attack: f32,
+    release: f32,
+}
+
+impl Talk {
+    pub fn new(sample_rate: f32) -> Self {
+        Self { env: Envelope::default(), attack: smoothing(0.01, sample_rate), release: smoothing(0.0005, sample_rate) }
+    }
+
+    /// `dry` is the untouched microphone sample.
+    #[inline]
+    pub fn next(&mut self, dry: f32) -> f32 {
+        self.env.next(dry, self.attack, self.release)
+    }
+
+    pub fn clear(&mut self) {
+        self.env.clear();
+    }
+}
+
 /// Radio keying: a short beep when the speaker keys up and a "kshh" tail when they stop,
 /// like a push-to-talk radio. Talking is judged on the untouched microphone sample.
 pub struct Roger {
-    env: Envelope,
+    talk: Talk,
     talking: bool,
     quiet: u32,
     hold: u32,
@@ -690,7 +727,7 @@ impl Roger {
     pub fn new(sample_rate: f32) -> Self {
         let samples = |ms: f32| (ms * 0.001 * sample_rate) as u32;
         Self {
-            env: Envelope::default(),
+            talk: Talk::new(sample_rate),
             talking: false,
             quiet: 0,
             hold: samples(350.0),
@@ -713,7 +750,7 @@ impl Roger {
     /// `x` is the voice going out. Returns `x` with the keying sounds mixed in at `level`.
     #[inline]
     pub fn process(&mut self, dry: f32, x: f32, level: f32) -> f32 {
-        let env = self.env.next(dry, 0.01, 0.0005);
+        let env = self.talk.next(dry);
         if !self.talking {
             if env > 0.02 {
                 self.talking = true;
@@ -778,7 +815,7 @@ impl Roger {
     }
 
     pub fn clear(&mut self) {
-        self.env.clear();
+        self.talk.clear();
         self.talking = false;
         self.quiet = 0;
         self.beep = self.beep_len;
@@ -1257,6 +1294,13 @@ mod tests {
             let peak = out.iter().fold(f32::MIN, |m, &s| m.max(s));
             let trough = out.iter().fold(f32::MAX, |m, &s| m.min(s));
             assert!(peak > 0.999 && trough < -0.999, "{hz} Hz: range {trough}..{peak}");
+        }
+    }
+
+    #[test]
+    fn a_smoothing_factor_is_untouched_at_48_khz() {
+        for factor in [0.0005, 0.0015, 0.002, 0.01, 0.05, 0.2] {
+            assert_eq!(smoothing(factor, 48_000.0), factor);
         }
     }
 
