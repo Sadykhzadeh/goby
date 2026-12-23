@@ -978,3 +978,31 @@ fn what_scrolls_under_a_resting_pointer_is_what_lights_up() {
     app.key(Key::End);
     assert_eq!(settle(&mut app), Hit::None, "nor does a pointer that is outside the window");
 }
+
+#[test]
+fn a_press_beside_the_scrollbar_s_thumb_goes_a_page_that_way() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.still = true;
+    app.shelf = Shelf::All;
+    app.draw(&Record::default());
+    let bar = hit(&app, Hit::Scrollbar(Pane::Gallery));
+    let mut press = |y: f32| {
+        app.down((bar.l + 6.0, y), false);
+        app.up();
+        app.tick();
+        app.draw(&Record::default());
+        app.gallery_scroll.value
+    };
+    let page = bar.h() - TILE_H;
+    assert_eq!(press(bar.b - 2.0), page);
+    assert_eq!(press(bar.t + 1.0), 0.0);
+    for _ in 0..20 {
+        press(bar.b - 1.0);
+    }
+    assert_eq!(app.gallery_scroll.value, app.gallery_max, "and no further than the end");
+    // The thumb, at the bottom now, still goes with the pointer.
+    app.down((bar.l + 6.0, bar.b - 10.0), false);
+    app.moved((bar.l + 6.0, bar.t));
+    app.up();
+    assert_eq!(app.gallery_scroll.value, 0.0);
+}

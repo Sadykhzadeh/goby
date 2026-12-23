@@ -109,9 +109,7 @@ impl<H: Host> App<H> {
             return;
         }
         let th = &self.theme;
-        let content = view.h() + max;
-        let thumb = (view.h() * view.h() / content).max(32.0);
-        let y = view.t + scroll / max * (view.h() - thumb);
+        let (y, thumb) = thumb(view, scroll, max);
         let active =
             self.hover == Hit::Scrollbar(pane) || self.drag.as_ref().is_some_and(|d| d.hit == Hit::Scrollbar(pane));
         let w = if active { 6.0 } else { 3.0 };
@@ -236,6 +234,12 @@ impl<H: Host> App<H> {
         }
         *y += 68.0 + CARD_GAP;
     }
+}
+
+/// Where the thumb of the scrollbar of `view` starts, and how long it is.
+pub(super) fn thumb(view: R, scroll: f32, max: f32) -> (f32, f32) {
+    let long = (view.h() * view.h() / (view.h() + max)).max(32.0);
+    (view.t + scroll / max * (view.h() - long), long)
 }
 
 /// The track of the slider in a knob's block or card at `r`.

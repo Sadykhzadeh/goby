@@ -194,12 +194,19 @@ impl<H: Host> App<H> {
             Hit::AddApp => return self.app_popup(),
             Hit::About => self.host.open(Link::Author),
             Hit::Scrollbar(pane) => {
-                let at = match pane {
-                    Pane::Gallery => self.gallery_scroll.value,
-                    Pane::Settings => self.settings_scroll.value,
-                };
-                self.drag = Some(Drag { hit, from: (self.mouse.1, at) });
-                self.host.capture(true);
+                let y = self.mouse.1;
+                let (view, max, a) = self.scroller(pane);
+                let (top, long) = controls::thumb(view, a.value, max);
+                let from = (y, a.value);
+                if y < top || y >= top + long {
+                    // Beside the thumb: a page that way, less a row to read on from.
+                    let page = view.h() - TILE_H;
+                    a.target = clamp(a.target + if y < top { -page } else { page }, 0.0, max);
+                    self.dirty = true;
+                } else {
+                    self.drag = Some(Drag { hit, from });
+                    self.host.capture(true);
+                }
             }
             Hit::Nav(page) => self.go(page),
             Hit::ChooseDevice => self.go(Page::Settings),
@@ -353,6 +360,14 @@ impl<H: Host> App<H> {
         a.target = clamp(a.target + by, 0.0, self.settings_max);
     }
 
+    /// A pane that scrolls: where it is, how far it goes and where it has got to.
+    fn scroller(&mut self, pane: Pane) -> (R, f32, &mut Anim) {
+        match pane {
+            Pane::Gallery => (self.lay.gallery, self.gallery_max, &mut self.gallery_scroll),
+            Pane::Settings => (self.lay.pane, self.settings_max, &mut self.settings_scroll),
+        }
+    }
+
     /// The pointer moved to `p`.
     pub fn moved(&mut self, p: (f32, f32)) {
         if p != self.mouse {
@@ -362,16 +377,10 @@ impl<H: Host> App<H> {
         match self.drag.as_ref().map(|d| (d.hit, d.from)) {
             Some((Hit::Slider(k), _)) => self.slider_from_x(k, self.mouse.0),
             Some((Hit::Scrollbar(pane), (y0, s0))) => {
-                let (view, max) = match pane {
-                    Pane::Gallery => (self.lay.gallery.h(), self.gallery_max),
-                    Pane::Settings => (self.lay.pane.h(), self.settings_max),
-                };
-                let content = view + max;
-                let to = clamp(s0 + (self.mouse.1 - y0) * content / view, 0.0, max);
-                let a = match pane {
-                    Pane::Gallery => &mut self.gallery_scroll,
-                    Pane::Settings => &mut self.settings_scroll,
-                };
+                let y = self.mouse.1;
+                let (view, max, a) = self.scroller(pane);
+                let content = view.h() + max;
+                let to = clamp(s0 + (y - y0) * content / view.h(), 0.0, max);
                 *a = Anim { value: to, target: to };
                 self.dirty = true;
             }
