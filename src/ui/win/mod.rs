@@ -204,26 +204,27 @@ fn system_theme() -> Theme {
 }
 
 impl Win {
-    fn paint(&mut self) -> Result<()> {
-        if self.host.gfx.is_none() {
-            let mut rc = RECT::default();
-            unsafe { GetClientRect(self.host.hwnd, &mut rc)? };
-            self.host.gfx = Some(Gfx::new(self.host.hwnd, rc.right as u32, rc.bottom as u32, self.dpi)?);
-        }
-        let g = self.host.gfx.take().unwrap();
+    fn new_gfx(&self) -> Result<Gfx> {
+        let mut rc = RECT::default();
+        unsafe { GetClientRect(self.host.hwnd, &mut rc)? };
+        Gfx::new(self.host.hwnd, rc.right as u32, rc.bottom as u32, self.dpi)
+    }
+
+    /// Draws a frame. After one that failed (driver update, GPU reset) the window stays dirty
+    /// with no `gfx`, so the next tick tries again on a new device. That says nothing about the
+    /// audio, whose status is left alone.
+    fn paint(&mut self) {
+        self.dirty = true;
+        let Some(g) = self.host.gfx.take().or_else(|| self.new_gfx().ok()) else { return };
         let background = if self.host.mica { Color::default() } else { self.theme.solid_background() };
         g.begin(background);
         self.draw(&g);
         let drawn = g.take_error();
-        let presented = g.end();
-        self.host.gfx = Some(g);
-        drawn?;
-        if presented.is_err() {
-            // Device lost (driver update, GPU reset): rebuild on the next frame.
-            self.host.gfx = None;
+        // The frame is ended whether or not something in it failed.
+        if g.end().and(drawn).is_ok() {
+            self.host.gfx = Some(g);
+            self.dirty = false;
         }
-        self.dirty = false;
-        Ok(())
     }
 
     /// Ticks once a frame while the window can be seen. Otherwise only the device retry,
@@ -361,10 +362,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         let Some(app) = app_of(hwnd) else { return DefWindowProcW(hwnd, msg, wp, lp) };
         match msg {
             WM_PAINT => {
-                if let Err(e) = app.paint() {
-                    app.status = e.message();
-                    app.healthy = false;
-                }
+                app.paint();
                 let _ = ValidateRect(Some(hwnd), None);
                 LRESULT(0)
             }
