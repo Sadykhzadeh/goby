@@ -347,7 +347,8 @@ test("a sample that never answers is given up on, and the next press asks again"
 });
 
 // Opens the window with a stand-in for goby.wasm whose exports note their calls, and gives back
-// the canvas's listeners. `answers` says what an export returns.
+// the canvas's listeners. `answers` says what an export returns. `fire` sends an event and says
+// which calls it made and whether the page was kept from acting on it.
 async function openWindow(answers = {}) {
   const source = readFileSync(join(docs, "window.js"), "utf8")
     .replace(/^export /gm, "")
@@ -370,6 +371,7 @@ async function openWindow(answers = {}) {
       contains: () => false,
       getContext: () => ({}),
       querySelector: () => ({ replaceWith() {} }),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000 }),
     };
   };
   const elements = { texts: { textContent: "{}" } };
@@ -406,14 +408,18 @@ async function openWindow(answers = {}) {
   vm.createContext(ctx);
   vm.runInContext(source, ctx, { filename: "window.js" });
   await vm.runInContext("open(new ArrayBuffer(0))", ctx);
-  const press = (key, modifiers = {}) => {
-    const e = { key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...modifiers, prevented: false };
-    e.preventDefault = () => (e.prevented = true);
+  const fire = (target, type, event = {}) => {
+    let prevented = false;
     calls.length = 0;
-    for (const fn of canvas.listeners.keydown) fn(e);
-    return { key: calls.find(c => c[0] === "ui_key")?.[1], prevented: e.prevented };
+    for (const fn of target.listeners[type]) fn({ ...event, preventDefault: () => (prevented = true) });
+    return { made: name => calls.filter(c => c[0] === name).map(c => c.slice(1)), prevented };
   };
-  return { calls, canvas, document, press };
+  const press = (key, modifiers = {}) => {
+    const e = { key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...modifiers };
+    const { made, prevented } = fire(canvas, "keydown", e);
+    return { key: made("ui_key")[0]?.[0], prevented };
+  };
+  return { calls, canvas, document, fire, press };
 }
 
 test("the window's keys are numbered alike in window.js and in the wasm", async () => {
@@ -446,6 +452,18 @@ test("a browser shortcut with Ctrl, Alt or Cmd is not taken for a key of the win
       assert.deepEqual(press(key, { [held]: true }), { key: undefined, prevented: false }, `${held} ${key}`);
     }
   }
+});
+
+const wheel = { clientX: 400, clientY: 500, deltaY: 100, deltaMode: 0, ctrlKey: false };
+
+test("the wheel scrolls the window while it can, and Ctrl with it zooms the page", async () => {
+  const { canvas, fire } = await openWindow({ ui_drag_scroll: true });
+  const plain = fire(canvas, "wheel", wheel);
+  assert.deepEqual(plain.made("ui_drag_scroll"), [[400, 500, -100]]);
+  assert.equal(plain.prevented, true);
+  const zoom = fire(canvas, "wheel", { ...wheel, ctrlKey: true });
+  assert.deepEqual(zoom.made("ui_drag_scroll"), []);
+  assert.equal(zoom.prevented, false, "the browser never gets to zoom");
 });
 
 test("the window forgets its place when the keyboard moves on, not when its tab is left or its menu opens", async () => {
