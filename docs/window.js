@@ -8,12 +8,13 @@ const KEYS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", 
   "Tab", "Shift+Tab", "Enter", " "];
 const HOTKEYS = { KeyG: 0, PageDown: 1, PageUp: 2 };
 const LINKS = [, "https://azer.one", "https://vb-audio.com/Cable/"];
+const PIXELS = 16e6; // Safari on a phone leaves a canvas of more than 16.7 million blank
 const BG = "#201e1b"; // Mica over a warm wallpaper, as near as a flat colour gets
 const $ = id => document.getElementById(id);
 const T = JSON.parse($("texts").textContent); // the page's texts, in its language
 
 let x, bytes, frameEl, canvas, ctx, menuEl, audio = null;
-let W = 1000, H = 680, k = 1, running = false, wantsLive = false, sent = "", lastLatency = 0;
+let W = 1000, H = 680, k = 1, running = false, wantsLive = false, sent = "", lastLatency = 0, told = [];
 const dec = new TextDecoder(), colors = new Map(), paths = new Map(), fits = new Map();
 const str = (p, n) => dec.decode(new Uint8Array(x.memory.buffer, p, n));
 const css = v => {
@@ -117,6 +118,13 @@ const env = {
     ctx.globalAlpha = o;
   },
   unshift: () => ctx.restore(),
+  // The voice and the sliders in words. A screen reader reads out what is put in #said, so
+  // only the lines that changed go there, and none at the start.
+  tell(p, n) {
+    const lines = str(p, n).split("\n"), news = lines.filter((line, i) => line && line !== told[i]);
+    if (told.length && news.length) $("said").textContent = news.join(". ");
+    told = lines;
+  },
   // The app opens a native menu here; the page opens its own, under the same card.
   menu(p, n, checked, mx, my) {
     menuEl.textContent = "";
@@ -136,7 +144,7 @@ const env = {
     menuEl.hidden = false;
     menuEl.style.left = Math.min(mx * s, canvas.clientWidth - menuEl.offsetWidth - 8) + "px";
     menuEl.style.top = canvas.offsetTop + Math.min(my * s, canvas.clientHeight - menuEl.offsetHeight) + "px";
-    menuEl.firstChild.focus();
+    (menuEl.children[checked] ?? menuEl.firstChild).focus();
   },
 };
 
@@ -153,7 +161,7 @@ function size() {
   W = Math.max(820, cssW);
   H = Math.max(560, Math.round(W * 0.68));
   const s = cssW / W, zoom = visualViewport?.scale || 1;
-  k = s * devicePixelRatio * zoom;
+  k = Math.min(s * devicePixelRatio * zoom, Math.sqrt(PIXELS / (W * H)));
   canvas.style.height = H * s + "px";
   canvas.width = Math.round(W * k);
   canvas.height = Math.round(H * k);
@@ -233,20 +241,23 @@ async function begin() {
   audio?.stop();
   audio = null;
   if (!window.AudioWorkletNode || (source === "mic" && !navigator.mediaDevices?.getUserMedia)) return failed(T.unsupported);
-  const ac = new AudioContext({ latencyHint: "interactive" });
   note.textContent = source === "mic" ? T.asking : T["sample.note"];
+  let ac;
   try {
-    const started = await (await import("./live.js")).start(ac, bytes, source === "sample" ? sampleBuf : null);
+    ac = new AudioContext({ latencyHint: "interactive" });
+    const { start } = await import("./live.js");
+    const started = await start(ac, bytes, source === "sample" ? sampleBuf : null, why => mine === run && failed(T[why]));
     if (mine !== run) return started.stop();
     audio = started;
     sent = "";
     after();
     note.textContent = source === "mic" ? T.listening : T["sample.note"];
   } catch (err) {
-    ac.close();
+    ac?.close();
     if (mine !== run) return;
     failed(err?.name === "NotAllowedError" ? T.denied
       : err?.name === "NotFoundError" ? T.nomic
+      : err?.name === "NotReadableError" ? T.busy
       : T.failed + (err?.message || err));
   }
 }
@@ -330,6 +341,7 @@ export async function open(wasm) {
   // The window starts in the language of the page, not of the browser.
   const language = new TextEncoder().encodeInto(document.documentElement.lang,new Uint8Array(x.memory.buffer, x.ui_language(), 35));
   x.ui_start(1000, 680, matchMedia("(prefers-reduced-motion: reduce)").matches, language.written);
+  x.ui_tell();
   frameEl.querySelector(".shot").replaceWith(canvas);
   size();
   new ResizeObserver(size).observe(frameEl);
@@ -345,7 +357,7 @@ export async function open(wasm) {
   };
   let lastDown = 0, lastAt = [0, 0], touch = null;
   canvas.addEventListener("pointerdown", e => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary) return;
     const p = at(e);
     if (e.pointerType !== "mouse" && !x.ui_draggable(...p)) {
       touch = { p, moved: false }; // a tap, unless it turns into a scroll
@@ -359,12 +371,13 @@ export async function open(wasm) {
     after();
   });
   canvas.addEventListener("pointermove", e => {
-    if (touch) return;
+    if (touch || !e.isPrimary) return;
     x.ui_move(...at(e));
     kick();
     if (e.buttons) after();
   });
   canvas.addEventListener("pointerup", e => {
+    if (!e.isPrimary) return;
     if (touch) {
       const { p, moved } = touch;
       touch = null;
@@ -384,35 +397,60 @@ export async function open(wasm) {
     after();
   });
   canvas.addEventListener("wheel", e => {
-    const p = at(e), dy = -e.deltaY * (e.deltaMode ? 40 : 1) * W / canvas.clientWidth;
+    if (e.ctrlKey) return; // the browser's zoom; a pinch on a trackpad comes as this too
+    // In pixels, lines or pages. A page is half the window: the panes are a little taller.
+    const unit = [1, 40, canvas.clientHeight / 2][e.deltaMode];
+    const p = at(e), dy = -e.deltaY * unit * W / canvas.clientWidth;
     if (x.ui_drag_scroll(...p, dy)) {
       e.preventDefault();
       kick();
     }
   }, { passive: false });
-  // A finger scrolls the pane under it while it can, and the page after that.
+  // A finger scrolls the pane under it while it can, and the page after that. `own` is whether
+  // the gesture is the window's; its first move decides.
   let lastY = 0, own = null;
   // A slider or scrollbar under the finger (pointerdown comes first) keeps the whole gesture.
-  canvas.addEventListener("touchstart", e => { lastY = e.touches[0].clientY; own = touch ? null : false; }, { passive: true });
+  // Two fingers are the browser's, to zoom the page, until both are up.
+  canvas.addEventListener("touchstart", e => {
+    lastY = e.touches[0].clientY;
+    own = e.touches.length > 1 ? false : touch ? null : true;
+    if (touch && e.touches.length > 1) touch.moved = true; // no tap either
+  }, { passive: true });
   canvas.addEventListener("touchmove", e => {
     const y = e.touches[0].clientY, dy = (y - lastY) * W / canvas.clientWidth;
     lastY = y;
-    if (touch) touch.moved = true;
     if (own === false) return;
-    const used = x.ui_drag_scroll(...at(e.touches[0]), dy);
-    own ??= used;
+    if (touch) {
+      touch.moved = true;
+      const used = x.ui_drag_scroll(...at(e.touches[0]), dy);
+      own ??= used;
+    }
+    // Left to the browser, the finger pans the page, and the drag under it is cancelled.
     if (own && e.cancelable) {
       e.preventDefault();
       kick();
     }
   }, { passive: false });
+  const keyOf = e => {
+    if (e.key === "Tab" && e.shiftKey) return "Shift+Tab";
+    if (e.key.length > 1) return e.key;
+    // On a layout without Latin letters S is the key they would be on, as Windows has it.
+    return e.code === "KeyS" && e.key > "\x7f" ? "s" : e.key.toLowerCase();
+  };
+  // Arrows and Tab go on while they are held. Any other key counts once, as the app's hotkeys
+  // do; `taken` keeps its repeats from the page when the press was for the window.
+  let taken = false;
+  const press = (e, act) => {
+    const fresh = !e.repeat || /^(Arrow|Tab)/.test(e.key);
+    if (fresh) taken = act();
+    if (taken) e.preventDefault();
+    if (!taken || !fresh) return;
+    after();
+    x.ui_tell();
+  };
   canvas.addEventListener("keydown", e => {
-    const back = e.key === "Tab" && e.shiftKey;
-    const i = KEYS.indexOf(back ? "Shift+Tab" : e.key.length === 1 ? e.key.toLowerCase() : e.key);
-    if (i >= 0 && !e.ctrlKey && !e.altKey && !e.metaKey && x.ui_key(i)) {
-      e.preventDefault();
-      after();
-    }
+    const i = KEYS.indexOf(keyOf(e));
+    if (i >= 0 && !e.ctrlKey && !e.altKey && !e.metaKey) press(e, () => x.ui_key(i));
   });
   // Not for the window's own menu, nor when another tab or program comes to the front: the
   // canvas is still the page's active element then.
@@ -424,18 +462,20 @@ export async function open(wasm) {
   });
   // The app's hotkeys work here too, while its switch for them is on.
   document.addEventListener("keydown", e => {
-    if (e.ctrlKey && e.altKey && e.code in HOTKEYS && x.ui_hotkey(HOTKEYS[e.code])) {
-      e.preventDefault();
-      after();
-    }
+    if (e.ctrlKey && e.altKey && e.code in HOTKEYS) press(e, () => x.ui_hotkey(HOTKEYS[e.code]));
   });
   document.addEventListener("pointerdown", e => { if (!menuEl.hidden && !menuEl.contains(e.target)) closeMenu(-1); }, true);
   menuEl.addEventListener("keydown", e => {
     const items = [...menuEl.children], i = items.indexOf(document.activeElement);
-    if (e.key === "Escape") closeMenu(-1);
-    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    // Still held from opening the menu, it would pick an item.
+    if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+    const n = items.length, to = { ArrowDown: (i + 1) % n, ArrowUp: (i + n - 1) % n, Home: 0, End: n - 1 }[e.key];
+    if (to !== undefined) {
       e.preventDefault();
-      items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+      items[to]?.focus();
+    } else if (e.key === "Escape" || e.key === "Tab") {
+      e.preventDefault(); // Tab goes on from the control the menu belongs to
+      closeMenu(-1);
     }
   });
 }

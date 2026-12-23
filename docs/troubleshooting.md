@@ -11,15 +11,18 @@ and the Programs page say most of this in words; the steps below follow the same
    by itself; if that takes long, restart Windows.
 2. **The program is not chosen.** Only the programs on the Programs page hear the voice. Press
    **+** next to the program. Until one is chosen, the main window says "Nobody hears Goby yet".
-3. **The effect is off.** With the effect off your own voice goes through unchanged, and the
+3. **The voice is sent somewhere else.** Programs hear Goby only through the cable. With
+   Settings > Output > Send to on speakers or headphones, you hear the voice and they hear
+   silence. Choose the cable there.
+4. **The effect is off.** With the effect off your own voice goes through unchanged, and the
    main window says so. Press Ctrl+Alt+G to switch it on.
-4. **The program has its own microphone setting.** A program such as Telegram can keep its own
+5. **The program has its own microphone setting.** A program such as Telegram can keep its own
    choice of microphone. Set it to **Default** once. The Programs page says "Records from
    ..., not Goby" when it sees this.
-5. **The program has not opened the microphone yet.** The Programs page says "Hears Goby once
+6. **The program has not opened the microphone yet.** The Programs page says "Hears Goby once
    it starts" for a program that is not running, and "Hears Goby once it opens the mic" for one
    that is running but has not opened the microphone. Start the call or the recording, or rejoin it.
-6. **Another program holds the device.** Goby can report "Another program holds the
+7. **Another program holds the device.** Goby can report "Another program holds the
    device exclusively". Close that program, then try again.
 
 ## Echo
