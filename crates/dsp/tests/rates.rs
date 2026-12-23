@@ -4,6 +4,7 @@
 
 use goby_dsp::dsp::{Recipe, Voice};
 use goby_dsp::fx::{Biquad, Shape};
+use goby_dsp::mic::Mic;
 
 #[path = "support/voices.rs"]
 mod voices;
@@ -192,5 +193,22 @@ fn a_change_of_voice_dips_for_as_long_at_every_rate() {
         let back = out[bottom..].iter().position(|s| s == out.last().unwrap()).unwrap() + 1;
         assert!((ms(bottom) - 5.0).abs() < 0.2, "at {rate} Hz the old voice fades in {} ms", ms(bottom));
         assert!((ms(back) - 5.0).abs() < 0.2, "at {rate} Hz the new voice fades in {} ms", ms(back));
+    }
+}
+
+#[test]
+fn the_noise_gate_closes_in_the_same_time_at_every_rate() {
+    let close_ms = |rate: u32| {
+        // Speech at -20 dB, then a steady murmur under the threshold that shows how far open it is.
+        let mut x = sine(rate, 200.0, 0.1, 0.5);
+        let end = x.len();
+        x.resize(end + rate as usize, 0.001);
+        Mic::new(rate).process(&mut x, 0.0, Some(-40.0));
+        x[end..].iter().position(|&s| s < 0.0001).expect("it stays open") as f32 * 1000.0 / rate as f32
+    };
+    let want = close_ms(48_000);
+    for rate in [8_000, 44_100, 96_000, 192_000] {
+        let got = close_ms(rate);
+        assert!((got - want).abs() < 2.0, "closes in {got} ms at {rate} Hz, in {want} at 48 kHz");
     }
 }
