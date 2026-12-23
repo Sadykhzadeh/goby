@@ -833,3 +833,14 @@ fn a_double_click_takes_one_program_off_the_list_or_adds_one() {
     click(&mut app, at, true);
     assert_eq!(app.settings.routed, ["discord.exe", "zoom.exe", &second]);
 }
+
+#[test]
+fn home_and_end_take_a_focused_slider_to_its_ends_and_keep_the_voice() {
+    let (mut app, _) = window(Settings { semitones: 6.0, ..demo::settings() }, false, WIDTH);
+    let voice = app.voice;
+    tab_to(&mut app, Hit::Slider(Knob::Tone));
+    assert!(matches!(app.key(Key::End), KeyAction::Handled));
+    assert_eq!((app.voice, app.settings.semitones), (voice, 12.0));
+    app.key(Key::Home);
+    assert_eq!((app.voice, app.settings.semitones), (voice, -12.0));
+}

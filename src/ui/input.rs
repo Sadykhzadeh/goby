@@ -474,16 +474,19 @@ impl<H: Host> App<H> {
                 },
             };
         }
-        // The arrows move a focused slider one step, and leave the gallery to its own focus.
+        // The arrows move a focused slider one step and Home and End all the way, and leave the
+        // gallery to its own focus.
         if let (true, Hit::Slider(k)) = (self.keyboard, self.focus) {
-            let (_, _, step, _) = k.range();
-            let by = match key {
-                Key::Right | Key::Up => Some(step),
-                Key::Left | Key::Down => Some(-step),
+            let (lo, hi, step, _) = k.range();
+            let to = match key {
+                Key::Right | Key::Up => Some(self.knob(k) + step),
+                Key::Left | Key::Down => Some(self.knob(k) - step),
+                Key::Home => Some(lo),
+                Key::End => Some(hi),
                 _ => None,
             };
-            if let Some(by) = by {
-                self.set_knob(k, self.knob(k) + by);
+            if let Some(to) = to {
+                self.set_knob(k, to);
                 self.save();
                 return KeyAction::Handled;
             }
