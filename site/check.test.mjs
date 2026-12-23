@@ -403,8 +403,9 @@ test("a worklet that fails while it plays is reported, for a sample too", async 
 // Opens the window with a stand-in for goby.wasm whose exports note their calls, and gives back
 // the canvas's listeners. `answers` says what an export returns. `fire` sends an event and says
 // which calls it made and whether the page was kept from acting on it.
-// `audio` stands in for live.js, whose start gives back what it returns.
-async function openWindow(answers = {}, audio) {
+// `audio` stands in for live.js, whose start gives back what it returns; `screen` for the
+// browser's own values.
+async function openWindow(answers = {}, audio, screen = {}) {
   const source = readFileSync(join(docs, "window.js"), "utf8")
     .replace(/^export /gm, "")
     .replace('import("./live.js")', "liveModule")
@@ -474,6 +475,7 @@ async function openWindow(answers = {}, audio) {
     TextDecoder,
     TextEncoder,
     console,
+    ...screen,
   };
   ctx.window = ctx;
   vm.createContext(ctx);
@@ -662,6 +664,19 @@ test("two fingers zoom the page, and neither scrolls, taps or drags in the windo
   fire(canvas, "touchstart", touches([400, 500], [600, 500]));
   assert.deepEqual(fire(canvas, "pointerup", second(600, 500)).made("ui_down"), []);
   assert.deepEqual(fire(canvas, "pointerup", finger(400, 500)).made("ui_down"), []);
+});
+
+test("the canvas has a pixel for each of the screen's, up to what a phone can show", async () => {
+  const drawn = async (devicePixelRatio, scale) => {
+    const visualViewport = { scale, addEventListener() {} };
+    const { canvas } = await openWindow({}, undefined, { devicePixelRatio, visualViewport });
+    return [canvas.width, canvas.height];
+  };
+  assert.deepEqual(await drawn(2, 1), [2000, 1360]);
+  assert.deepEqual(await drawn(2, 1.5), [3000, 2040]);
+  const [width, height] = await drawn(3, 5);
+  assert.ok(width * height <= 4096 * 4096, `${width} x ${height}`);
+  assert.ok(width > 4500 && Math.abs(width / height - 1000 / 680) < 0.001, `${width} x ${height}`);
 });
 
 test("the window forgets its place when the keyboard moves on, not when its tab is left or its menu opens", async () => {

@@ -8,6 +8,7 @@ const KEYS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", 
   "Tab", "Shift+Tab", "Enter", " "];
 const HOTKEYS = { KeyG: 0, PageDown: 1, PageUp: 2 };
 const LINKS = [, "https://azer.one", "https://vb-audio.com/Cable/"];
+const PIXELS = 16e6; // Safari on a phone leaves a canvas of more than 16.7 million blank
 const BG = "#201e1b"; // Mica over a warm wallpaper, as near as a flat colour gets
 const $ = id => document.getElementById(id);
 const T = JSON.parse($("texts").textContent); // the page's texts, in its language
@@ -153,7 +154,7 @@ function size() {
   W = Math.max(820, cssW);
   H = Math.max(560, Math.round(W * 0.68));
   const s = cssW / W, zoom = visualViewport?.scale || 1;
-  k = s * devicePixelRatio * zoom;
+  k = Math.min(s * devicePixelRatio * zoom, Math.sqrt(PIXELS / (W * H)));
   canvas.style.height = H * s + "px";
   canvas.width = Math.round(W * k);
   canvas.height = Math.round(H * k);
