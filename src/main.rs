@@ -122,8 +122,6 @@ fn run() -> windows::core::Result<()> {
         }
         // Debug builds and `--portable` skip the setup question.
         rest if cfg!(debug_assertions) || rest.contains(&"--portable") || install::is_installed_copy() => {
-            install::tidy();
-            update::tidy();
             ui::run(rest.contains(&"--tray"))
         }
         _ => match install::ask() {

@@ -26,7 +26,7 @@ use crate::host::{Host, Hotkey, Key};
 use crate::lang::tr;
 use crate::settings::Settings;
 use crate::theme::Theme;
-use crate::{hotkeys, icon, tray};
+use crate::{hotkeys, icon, install, tray, update};
 
 mod background;
 mod desktop;
@@ -572,6 +572,10 @@ pub fn run(hidden: bool) -> Result<()> {
             }
             return Ok(());
         }
+        // Only the first Goby may tidy: a second start would take the folder away from an
+        // update the first is downloading.
+        install::tidy();
+        update::tidy();
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(None)?;
