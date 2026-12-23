@@ -347,6 +347,7 @@ impl Settings {
                 "output" => set(&mut s.output, v),
                 "voice" => {
                     set(&mut s.voice, v);
+                    s.voice.make_ascii_lowercase();
                     has_voice = true;
                 }
                 "semitones" => s.semitones = number(v, s.semitones, -12.0, 12.0),
@@ -581,6 +582,15 @@ mod tests {
             let s = Settings::parse(text);
             assert_eq!((s.voice.as_str(), s.semitones), ("robot", 3.0), "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_voice_is_found_whatever_its_case() {
+        let s = Settings::parse("voice=Demon\nfavorites=Demon\npresets=Demon:1:0:1\n");
+        assert_eq!(
+            (s.voice.as_str(), s.favorites[0].as_str(), s.presets[0].voice.as_str()),
+            ("demon", "demon", "demon")
+        );
     }
 
     #[test]
