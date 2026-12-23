@@ -9,7 +9,7 @@ use crate::draw::{Align, Canvas, Font, R, glyph};
 use crate::fx::clamp;
 use crate::host::{AppState, Endpoint, Host, Hotkey, Key, Link, MicApp, SCOPE_LEN};
 use crate::lang::{self, tr, trf};
-use crate::settings::{Preset, Settings, signed, write_decimal};
+use crate::settings::{Preset, Settings, write_decimal};
 use crate::theme::{Theme, argb, with_alpha};
 use crate::voices::{self, Category};
 
@@ -379,6 +379,11 @@ fn first_present(list: &[Endpoint], ids: &[&str]) -> usize {
     ids.iter().filter(|id| !id.is_empty()).find_map(|id| list.iter().position(|e| e.id == *id)).unwrap_or(0)
 }
 
+/// How far something is moved, as the window writes it: "+3", "−2.5", or "0".
+fn signed(v: f32) -> String {
+    if v > 0.0 { format!("+{}", write_decimal(v)) } else { write_decimal(v).replace('-', "−") }
+}
+
 // Out of line: the split's searcher is sizeable and every device and cable name goes through here.
 #[inline(never)]
 fn short(name: &str) -> &str {
@@ -722,8 +727,6 @@ impl<H: Host> App<H> {
     #[inline(never)]
     fn readout(&self, k: Knob) -> String {
         let v = self.knob(k);
-        let signed =
-            |v: f32| if v > 0.0 { format!("+{}", write_decimal(v)) } else { write_decimal(v).replace('-', "−") };
         match k {
             Knob::Tone => trf!("unit.semitones", &[("value", &signed(v))]),
             Knob::Volume | Knob::Mix => format!("{} %", write_decimal((v * 100.0).round())),

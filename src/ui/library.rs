@@ -191,11 +191,11 @@ mod tests {
         let p = |semitones, dry_mix, volume| Preset { voice: "demon".into(), semitones, dry_mix, volume };
         lang::choose("en", "");
         assert_eq!(preset_label("Demon", &p(3.0, 0.0, 1.0)), "Demon +3");
-        assert_eq!(preset_label("Demon", &p(-2.5, 0.2, 1.0)), "Demon -2.5 · 20% own");
+        assert_eq!(preset_label("Demon", &p(-2.5, 0.2, 1.0)), "Demon −2.5 · 20% own");
         lang::choose("ru", "");
         assert_eq!(preset_label("Демон", &p(0.0, 0.0, 1.25)), "Демон · 125%");
         assert_eq!(preset_label("Демон", &p(0.0, 0.5, 1.0)), "Демон · 50% своего");
         assert_eq!(preset_tweaks(&p(3.0, 0.2, 1.25)), "+3 · 125% · 20%");
-        assert_eq!(preset_tweaks(&p(-2.5, 0.0, 1.0)), "-2.5");
+        assert_eq!(preset_tweaks(&p(-2.5, 0.0, 1.0)), "−2.5");
     }
 }
