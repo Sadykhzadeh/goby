@@ -354,20 +354,28 @@ async function openWindow(answers = {}) {
     .replace(/^export /gm, "")
     .replaceAll("import.meta.url", '"https://goby.azer.one/window.js"');
   const calls = [];
+  let imports;
   const element = () => {
     const listeners = {};
+    const children = [];
     return {
       listeners,
+      children,
+      get firstChild() {
+        return children[0];
+      },
+      focus() {
+        document.activeElement = this;
+      },
       style: {},
       hidden: true,
       disabled: false,
       clientWidth: 1000,
       clientHeight: 680,
-      children: [],
       classList: { toggle() {} },
       setAttribute() {},
       addEventListener: (type, fn) => (listeners[type] ??= []).push(fn),
-      append() {},
+      append: child => children.push(child),
       contains: () => false,
       getContext: () => ({}),
       querySelector: () => ({ replaceWith() {} }),
@@ -380,7 +388,7 @@ async function openWindow(answers = {}) {
     ...element(),
     documentElement: { lang: "en" },
     getElementById: id => (elements[id] ??= element()),
-    createElement: () => canvas,
+    createElement: tag => (tag === "canvas" ? canvas : element()),
     activeElement: canvas,
   };
   const memory = { buffer: new ArrayBuffer(4096) };
@@ -392,7 +400,7 @@ async function openWindow(answers = {}) {
   });
   const ctx = {
     document,
-    WebAssembly: { instantiate: () => Promise.resolve({ instance: { exports } }) },
+    WebAssembly: { instantiate: (_, given) => ((imports = given), Promise.resolve({ instance: { exports } })) },
     ResizeObserver: class { observe() {} },
     matchMedia: () => ({ matches: false }),
     requestAnimationFrame() {},
@@ -419,7 +427,13 @@ async function openWindow(answers = {}) {
     const { made, prevented } = fire(canvas, "keydown", e);
     return { key: made("ui_key")[0]?.[0], prevented };
   };
-  return { calls, canvas, document, fire, press };
+  // Opens a menu as the wasm does, and gives back its element.
+  const menu = (labels, checked) => {
+    const { written } = new TextEncoder().encodeInto(labels.join("\n"), new Uint8Array(memory.buffer));
+    imports.env.menu(0, written, checked, 0, 0);
+    return elements.menu;
+  };
+  return { calls, canvas, document, fire, menu, press };
 }
 
 test("the window's keys are numbered alike in window.js and in the wasm", async () => {
@@ -489,6 +503,35 @@ test("a held key the window had no use for scrolls the page all the way", async 
   const { press } = await openWindow({ ui_key: 0 });
   assert.equal(press(" ").prevented, false);
   assert.equal(press(" ", { repeat: true }).prevented, false);
+});
+
+test("a menu starts on the chosen item, and Home, End and the arrows move in it", async () => {
+  const { document, fire, menu } = await openWindow();
+  const el = menu(["Microphone", "Headset", "Webcam"], 1);
+  const at = () => el.children.indexOf(document.activeElement);
+  assert.equal(at(), 1);
+  for (const [key, to] of [["End", 2], ["ArrowDown", 0], ["ArrowUp", 2], ["Home", 0], ["ArrowDown", 1]]) {
+    assert.equal(fire(el, "keydown", { key }).prevented, true, key);
+    assert.equal(at(), to, key);
+  }
+});
+
+test("a menu of nothing chosen starts on its first item", async () => {
+  const { document, menu } = await openWindow();
+  const el = menu(["Telegram", "Other program"], -1);
+  assert.equal(document.activeElement, el.children[0]);
+});
+
+test("Tab and Escape close a menu and go back to the control it belongs to", async () => {
+  for (const key of ["Tab", "Escape"]) {
+    const { canvas, document, fire, menu } = await openWindow();
+    const el = menu(["Microphone", "Headset"], 0);
+    const { made, prevented } = fire(el, "keydown", { key });
+    assert.deepEqual(made("ui_menu"), [[-1]], key);
+    assert.equal(el.hidden, true, key);
+    assert.equal(document.activeElement, canvas, key);
+    assert.equal(prevented, true, `${key} moves on from there`);
+  }
 });
 
 const wheel = { clientX: 400, clientY: 500, deltaY: 100, deltaMode: 0, ctrlKey: false };

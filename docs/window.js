@@ -136,7 +136,7 @@ const env = {
     menuEl.hidden = false;
     menuEl.style.left = Math.min(mx * s, canvas.clientWidth - menuEl.offsetWidth - 8) + "px";
     menuEl.style.top = canvas.offsetTop + Math.min(my * s, canvas.clientHeight - menuEl.offsetHeight) + "px";
-    menuEl.firstChild.focus();
+    (menuEl.children[checked] ?? menuEl.firstChild).focus();
   },
 };
 
@@ -445,10 +445,13 @@ export async function open(wasm) {
     const items = [...menuEl.children], i = items.indexOf(document.activeElement);
     // Still held from opening the menu, it would pick an item.
     if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
-    if (e.key === "Escape") closeMenu(-1);
-    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    const n = items.length, to = { ArrowDown: (i + 1) % n, ArrowUp: (i + n - 1) % n, Home: 0, End: n - 1 }[e.key];
+    if (to !== undefined) {
       e.preventDefault();
-      items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+      items[to]?.focus();
+    } else if (e.key === "Escape" || e.key === "Tab") {
+      e.preventDefault(); // Tab goes on from the control the menu belongs to
+      closeMenu(-1);
     }
   });
 }
