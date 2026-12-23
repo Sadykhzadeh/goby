@@ -765,3 +765,71 @@ fn hearing_yourself_with_no_output_but_the_cable_says_so() {
     assert!(app.healthy && !app.host.live);
     assert!(drawn(&mut app).iter().any(|t| t == "No headphones found"));
 }
+
+/// Presses in the middle of `r` as a mouse does, then lets the window draw a frame.
+fn click(app: &mut App<DemoHost>, r: R, double: bool) {
+    let p = ((r.l + r.r) / 2.0, (r.t + r.b) / 2.0);
+    app.moved(p);
+    app.draw(&Record::default());
+    app.down(p, double);
+    app.up();
+    app.tick();
+    app.draw(&Record::default());
+}
+
+/// The delete corner of the saved voice `p`, which shows once the pointer is on its tile.
+fn corner(app: &mut App<DemoHost>, p: usize) -> R {
+    let tile = hit(app, Hit::Preset(p));
+    app.moved((tile.l + 5.0, tile.t + 5.0));
+    app.draw(&Record::default());
+    hit(app, Hit::DropPreset(p))
+}
+
+/// Settings of someone with four saved voices.
+fn with_saved_voices() -> Settings {
+    let preset = |semitones| Preset { voice: "demon".into(), semitones, dry_mix: 0.0, volume: 1.0 };
+    Settings { presets: [1.0, 2.0, 3.0, 4.0].map(preset).to_vec(), ..demo::settings() }
+}
+
+#[test]
+fn a_double_click_deletes_one_saved_voice() {
+    let (mut app, _) = window(with_saved_voices(), false, WIDTH);
+    app.still = true;
+    let at = corner(&mut app, 0);
+    for double in [false, true, false, true] {
+        click(&mut app, at, double);
+    }
+    let left = |app: &App<DemoHost>| app.settings.presets.iter().map(|p| p.semitones).collect::<Vec<_>>();
+    assert_eq!(left(&app), [2.0, 3.0, 4.0]);
+    assert_eq!(app.voice, 1, "nor is the next voice picked");
+    // Another one is deleted at once, and the one that came here after a moment.
+    let other = corner(&mut app, 1);
+    click(&mut app, other, false);
+    assert_eq!(left(&app), [2.0, 4.0]);
+    let at = corner(&mut app, 0);
+    click(&mut app, at, false);
+    for _ in 0..30 {
+        app.tick();
+    }
+    let at = corner(&mut app, 0);
+    click(&mut app, at, false);
+    assert!(left(&app).is_empty());
+}
+
+#[test]
+fn a_double_click_takes_one_program_off_the_list_or_adds_one() {
+    let routed = ["cs2.exe", "discord.exe", "zoom.exe"].map(String::from).to_vec();
+    let (mut app, _) = window(Settings { routed, ..demo::settings() }, false, WIDTH);
+    open(&mut app, Page::Programs);
+    let at = hit(&app, Hit::Remove(0));
+    click(&mut app, at, false);
+    click(&mut app, at, true);
+    assert_eq!(app.settings.routed, ["discord.exe", "zoom.exe"]);
+    app.resize(WIDTH, 1200.0);
+    app.draw(&Record::default());
+    let second = app.mic_apps[1].exe.clone();
+    let at = hit(&app, Hit::Offer(1));
+    click(&mut app, at, false);
+    click(&mut app, at, true);
+    assert_eq!(app.settings.routed, ["discord.exe", "zoom.exe", &second]);
+}

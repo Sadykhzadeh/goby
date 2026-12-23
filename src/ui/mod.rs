@@ -39,6 +39,9 @@ const CARD_GAP: f32 = 4.0;
 const SETTINGS_W: f32 = 760.0;
 /// Width of the navigation rail, as in a compact WinUI NavigationView.
 const RAIL_W: f32 = 56.0;
+/// Frames a list needs to settle after a click took something off it, about two thirds of a
+/// second: longer than Windows' usual double click.
+const SETTLE: u8 = 20;
 
 /// The version shown in Settings. The website's build names the app's, not its own.
 const VERSION: &str = match option_env!("GOBY_VERSION") {
@@ -295,6 +298,9 @@ pub struct App<H: Host> {
     mouse: (f32, f32),
     hover: Hit,
     drag: Option<Drag>,
+    /// Where a click moved the rows of a list, and the frames left before the pointer can press
+    /// there again: what has slid under it is not what it was aimed at.
+    shifted: Option<((f32, f32), u8)>,
     hits: Vec<(R, Hit)>,
     /// What Tab moves through, in drawing order, with where each one is (not clipped to its
     /// pane, so a row scrolled out of view still has a place to scroll back to).
@@ -392,6 +398,7 @@ impl<H: Host> App<H> {
             mouse: (-1.0, -1.0),
             hover: Hit::None,
             drag: None,
+            shifted: None,
             hits: Vec::new(),
             stops: Vec::new(),
             focus: Hit::None,
@@ -734,6 +741,13 @@ impl<H: Host> App<H> {
         if self.retry_at.is_some_and(|t| now >= t) {
             self.refresh_devices();
             self.restart();
+        }
+        if let Some((_, frames)) = &mut self.shifted {
+            *frames -= 1;
+            if *frames == 0 {
+                self.shifted = None;
+            }
+            self.dirty = true;
         }
         let s = &self.settings;
         let on = [s.enabled, s.gate, s.monitor, s.exclusive, s.tray, self.autostart, s.hotkeys, s.updates];

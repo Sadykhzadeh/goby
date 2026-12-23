@@ -138,7 +138,17 @@ impl<H: Host> App<H> {
     }
 
     fn press(&mut self, double: bool) -> Option<Popup> {
+        // The second press of a double click must not go to the next row, which is there now.
+        if let Some(((x, y), frames)) = &mut self.shifted
+            && (self.mouse.0 - *x).abs().max((self.mouse.1 - *y).abs()) < 8.0
+        {
+            *frames = SETTLE;
+            return None;
+        }
         let hit = self.hit_at(self.mouse);
+        if matches!(hit, Hit::DropPreset(_) | Hit::Remove(_) | Hit::Offer(_)) {
+            self.shifted = Some((self.mouse, SETTLE));
+        }
         self.activate(hit, double)
     }
 
