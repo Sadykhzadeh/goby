@@ -401,14 +401,14 @@ fn snap(note: f32, scale: u32) -> f32 {
     best
 }
 
-/// Length of each half of the dip between two voices: 5 ms at 48 kHz.
-const FADE: u32 = 240;
+/// Length of each half of the dip between two voices.
+const FADE_MS: u32 = 5;
 
 /// Where the passthrough's soft limit starts: a sample below it leaves unchanged.
 const PASSTHROUGH_KNEE: f32 = 0.99;
 
-/// A tuned voice takes a new bend every this many samples, wherever the driver cuts the stream.
-const BEND_EVERY: u32 = 480;
+/// A tuned voice takes a new bend this often, wherever the driver cuts the stream.
+const BEND_MS: u32 = 10;
 
 /// Runs one recipe. Every stage is allocated up front, so switching voices in the audio
 /// thread never allocates; stages a recipe does not use cost nothing.
@@ -417,8 +417,10 @@ pub struct Voice {
     recipe: Recipe,
     /// The recipe asked for; it takes over once the current one has faded out.
     next: Recipe,
-    /// Output level in samples of fade, 0..=FADE.
+    /// Output level in samples of fade, 0..=fade.
     level: u32,
+    /// `FADE_MS` in samples.
+    fade: u32,
     tone: f32,
     /// The tone asked for; one that takes the pitch shifter in or out of use waits for a fade too.
     next_tone: f32,
@@ -433,8 +435,10 @@ pub struct Voice {
     former: FormantShifter,
     /// How far `tune` last moved the pitch to reach a note; held while nobody speaks.
     bend: f32,
-    /// Samples since `bend` was last taken, 0..BEND_EVERY.
+    /// Samples since `bend` was last taken, 0..bend_every.
     since_bend: u32,
+    /// `BEND_MS` in samples.
+    bend_every: u32,
     vibrato: Lfo,
     wobble: Wander,
     ring: Lfo,
@@ -460,11 +464,13 @@ pub struct Voice {
 impl Voice {
     pub fn new(sample_rate: u32) -> Self {
         let sr = sample_rate as f32;
+        let fade = (sample_rate * FADE_MS / 1000).max(1);
         Self {
             sample_rate: sr,
             recipe: Recipe::DRY,
             next: Recipe::DRY,
-            level: FADE,
+            level: fade,
+            fade,
             tone: 0.0,
             next_tone: 0.0,
             volume: 1.0,
@@ -475,6 +481,7 @@ impl Voice {
             former: FormantShifter::new(sample_rate),
             bend: 1.0,
             since_bend: 0,
+            bend_every: (sample_rate * BEND_MS / 1000).max(1),
             vibrato: Lfo::default(),
             wobble: Wander::default(),
             ring: Lfo::default(),
@@ -574,7 +581,7 @@ impl Voice {
         }
     }
 
-    /// Changing voice dips the output for FADE samples and comes back up over as many, so
+    /// Changing voice dips the output for `FADE_MS` and comes back up over as long, so
     /// the jump between two voices, or into a cleared echo, is never heard as a click. A tone
     /// that takes the pitch shifter in or out of use is such a jump too: the shifter plays a
     /// few milliseconds behind the microphone. Any other tone only bends the pitch, at once.
@@ -593,14 +600,14 @@ impl Voice {
             let mut end = if changing { block.len().min(start + self.level as usize) } else { block.len() };
             if self.recipe.tune > 0 {
                 // And up to where the next bend is due, so it falls on the same sample at any block size.
-                end = end.min(start + (BEND_EVERY - self.since_bend) as usize);
+                end = end.min(start + (self.bend_every - self.since_bend) as usize);
             }
             let part = &mut block[start..end];
             self.run(part);
-            if changing || self.level < FADE {
+            if changing || self.level < self.fade {
                 for s in part {
-                    self.level = if changing { self.level - 1 } else { (self.level + 1).min(FADE) };
-                    *s *= self.level as f32 / FADE as f32;
+                    self.level = if changing { self.level - 1 } else { (self.level + 1).min(self.fade) };
+                    *s *= self.level as f32 / self.fade as f32;
                 }
             }
             start = end;
@@ -744,7 +751,7 @@ impl Voice {
             *s = (x * r.gain * self.gain_now).tanh();
         }
         if r.tune > 0 {
-            self.since_bend = (self.since_bend + block.len() as u32) % BEND_EVERY;
+            self.since_bend = (self.since_bend + block.len() as u32) % self.bend_every;
         }
     }
 }
@@ -845,6 +852,25 @@ mod tests {
             let steady = run(&|_| a).max(run(&|_| b));
             let toggling = run(&|k| if k / 12 % 2 == 0 { a } else { b });
             assert!(toggling <= steady * 1.25, "pair {i} steps {toggling}, either side alone {steady}");
+        }
+    }
+
+    /// A glide under Autotune's scale keeps asking for another bend, so each one taken shows.
+    #[test]
+    fn a_tuned_voice_takes_a_bend_every_10_ms_at_every_rate() {
+        for rate in [8_000, 44_100, 48_000, 96_000] {
+            let mut v = Voice::new(rate);
+            v.set(&Recipe { tune: 1, ..Recipe::DRY }, 0.0, 1.0);
+            let (mut phase, mut bends, mut taken) = (0.0f32, 0, 1.0);
+            for i in 0..rate {
+                phase += (120.0 + 60.0 * i as f32 / rate as f32) / rate as f32;
+                let mut x = [(1..6).map(|h| (phase * h as f32 * 2.0 * PI).sin() / h as f32).sum::<f32>() * 0.2];
+                v.process(&mut x);
+                if v.bend != taken {
+                    (bends, taken) = (bends + 1, v.bend);
+                }
+            }
+            assert!((80..=100).contains(&bends), "{bends} bends a second at {rate} Hz");
         }
     }
 

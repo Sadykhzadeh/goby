@@ -179,3 +179,18 @@ fn radio_hiss_and_keying_follow_speech_alike_at_every_rate() {
         assert!((470.0..500.0).contains(&tail), "at {rate} Hz the tail comes {tail} ms after the word");
     }
 }
+
+#[test]
+fn a_change_of_voice_dips_for_as_long_at_every_rate() {
+    for rate in TIMED_RATES {
+        let mut voice = Voice::new(rate);
+        voice.set(&Recipe { gain: 0.5, ..Recipe::DRY }, 0.0, 1.0);
+        let mut out = vec![0.5; rate as usize / 10];
+        voice.process(&mut out);
+        let ms = |samples: usize| samples as f32 * 1000.0 / rate as f32;
+        let bottom = out.iter().position(|&s| s == 0.0).expect("no dip") + 1;
+        let back = out[bottom..].iter().position(|s| s == out.last().unwrap()).unwrap() + 1;
+        assert!((ms(bottom) - 5.0).abs() < 0.2, "at {rate} Hz the old voice fades in {} ms", ms(bottom));
+        assert!((ms(back) - 5.0).abs() < 0.2, "at {rate} Hz the new voice fades in {} ms", ms(back));
+    }
+}
