@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
 use windows::Win32::System::Com::{
@@ -330,9 +330,10 @@ impl Stream {
         }
     }
 
-    /// Waits for the device to ask for (or offer) more audio. False on timeout.
-    fn wait(&self) -> bool {
-        unsafe { WaitForSingleObject(self.event, 200) == WAIT_OBJECT_0 }
+    /// Waits for the device to ask for (or offer) more audio, or for 200 ms. Look at the device
+    /// either way: one that is gone may never signal again, and only says so when asked.
+    fn wait(&self) {
+        unsafe { WaitForSingleObject(self.event, 200) };
     }
 }
 
@@ -487,9 +488,7 @@ fn render(id: &str, mut reader: Reader, measure: bool, stop: &AtomicBool, shared
         s.client.Start()?;
         started();
         while !stop.load(Relaxed) {
-            if !s.wait() {
-                continue;
-            }
+            s.wait();
             reader.set_target(shared.mic_packet.load(Relaxed), s.period);
             let n = queue.saturating_sub(s.client.GetCurrentPadding()?);
             if n == 0 {
@@ -531,9 +530,7 @@ fn capture(id: &str, exclusive: bool, mut outs: Vec<Producer>, stop: &AtomicBool
         s.client.Start()?;
         started();
         while !stop.load(Relaxed) {
-            if !s.wait() {
-                continue;
-            }
+            s.wait();
             while cap.GetNextPacketSize()? > 0 {
                 let (mut data, mut n, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
                 cap.GetBuffer(&mut data, &mut n, &mut flags, None, None)?;
