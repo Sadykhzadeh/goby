@@ -361,6 +361,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 LRESULT(0)
             }
             WM_ERASEBKGND => LRESULT(1),
+            WM_TIMER if wp.0 == updates::CHECK_TIMER => {
+                app.host.check_for_update(&app.settings, Duration::ZERO);
+                LRESULT(0)
+            }
             WM_TIMER => {
                 app.shown = IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && !app.covered();
                 app.tick();

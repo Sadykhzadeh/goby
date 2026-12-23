@@ -39,6 +39,8 @@ pub struct Desktop {
     /// A newer verified release, and the mailbox of the threads that check and download.
     pub manifest: Option<crate::update::Manifest>,
     pub inbox: Arc<Mutex<Inbox>>,
+    /// Update checks in a row that no host answered.
+    pub unanswered: u32,
 }
 
 impl Desktop {
@@ -58,6 +60,7 @@ impl Desktop {
             start_maximized: false,
             manifest: None,
             inbox: updates::inbox(),
+            unanswered: 0,
         }
     }
 

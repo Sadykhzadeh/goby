@@ -3,6 +3,8 @@
 //! Nothing here calls Windows, so the rules sit apart from the signature check and the
 //! fetching, which stay in update.rs.
 
+use std::time::Duration;
+
 use crate::settings::whole;
 
 /// Larger than any real manifest; a host sending more is not trusted with it.
@@ -95,6 +97,12 @@ const EVERY: u64 = 20 * 60 * 60;
 /// back, is due at once: a check then records the real time, so the wait starts over.
 pub fn due(now: u64, last: u64) -> bool {
     now < last || now - last >= EVERY
+}
+
+/// How long to wait before asking again after `tries` checks in a row that nobody answered:
+/// a minute, then twice as long each time, up to a day.
+pub fn retry_after(tries: u32) -> Duration {
+    Duration::from_secs((60 << tries.min(11)).min(EVERY))
 }
 
 /// The newest of `found` that is newer than `current`. A release equal to the running one is
@@ -283,6 +291,15 @@ mod tests {
         assert_eq!(weigh([at("1.2.3"), None], now), Checked::UpToDate, "one host is enough");
         assert_eq!(weigh([None, at("1.2.2")], now), Checked::UpToDate, "an older release is an answer too");
         assert_eq!(weigh([None, at("1.2.4")], now), Checked::Newer(at("1.2.4").unwrap()));
+    }
+
+    #[test]
+    fn an_unanswered_check_is_repeated_soon_and_then_less_and_less_often() {
+        let minutes = |tries: u32| retry_after(tries).as_secs() / 60;
+        assert_eq!([0, 1, 2, 6].map(minutes), [1, 2, 4, 64]);
+        for tries in [11, 63, 64, u32::MAX] {
+            assert_eq!(retry_after(tries).as_secs(), EVERY, "after {tries} tries");
+        }
     }
 
     /// The release writes the version from Cargo.toml and the size from the file's length, both
