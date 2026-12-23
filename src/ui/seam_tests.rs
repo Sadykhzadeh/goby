@@ -887,3 +887,24 @@ fn the_ring_shows_on_the_gallery_wherever_the_chosen_voice_is() {
     let (r, _) = ring(&mut app);
     assert_eq!(r, gallery.inset(-controls::RING));
 }
+
+#[test]
+fn the_arrows_home_and_end_scroll_the_settings_page() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    open(&mut app, Page::Settings);
+    let mut press = |key: Key| {
+        assert!(matches!(app.key(key), KeyAction::Handled), "{key:?}");
+        app.tick();
+        app.draw(&Record::default());
+        (app.settings_scroll.value, app.settings_max)
+    };
+    assert_eq!(press(Key::Down).0, 72.0);
+    assert_eq!(press(Key::Up).0, 0.0);
+    let (at, max) = press(Key::End);
+    assert!(max > 0.0 && at == max, "{at} of {max}");
+    assert_eq!(press(Key::Home).0, 0.0);
+    // With all of it in view there is nothing to scroll, and the page around may want the key.
+    app.resize(WIDTH, 2000.0);
+    app.draw(&Record::default());
+    assert!(matches!(app.key(Key::Down), KeyAction::Ignored));
+}

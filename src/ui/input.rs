@@ -407,12 +407,18 @@ impl<H: Host> App<H> {
         }
     }
 
+    /// Scrolls the settings or programs page down by so many of its cards.
+    fn scroll_page(&mut self, cards: f32) {
+        let a = &mut self.settings_scroll;
+        a.target = clamp(a.target + cards * 72.0, 0.0, self.settings_max);
+        self.dirty = true;
+    }
+
     /// The wheel turned by `notches` (positive away from the user) with the pointer at `p`.
     pub fn wheel(&mut self, p: (f32, f32), notches: f32) {
         self.mouse = p;
         if self.page != Page::Voices {
-            let a = &mut self.settings_scroll;
-            a.target = clamp(a.target - notches * 72.0, 0.0, self.settings_max);
+            self.scroll_page(-notches);
         } else if self.lay.tabs.has(self.mouse) {
             self.tab_scroll = clamp(self.tab_scroll - notches * 80.0, 0.0, self.tab_max);
         } else if self.lay.gallery.has(self.mouse) {
@@ -465,8 +471,9 @@ impl<H: Host> App<H> {
     }
 
     /// Arrow keys walk the gallery like a native grid view, from the gallery's own focus or
-    /// from none, as a click on a tile leaves it. Enter and Space press the control the
-    /// keyboard is on; a menu that press opens comes back to be shown.
+    /// from none, as a click on a tile leaves it, and scroll the other pages. Enter and
+    /// Space press the control the keyboard is on; a menu that press opens comes back to be
+    /// shown.
     pub fn key(&mut self, key: Key) -> KeyAction {
         if matches!(key, Key::Tab | Key::BackTab) {
             self.move_focus(key == Key::BackTab);
@@ -504,7 +511,18 @@ impl<H: Host> App<H> {
                 self.go(Page::Voices);
                 return KeyAction::Handled;
             }
-            return KeyAction::Ignored;
+            let by = match key {
+                Key::Up => -1.0,
+                Key::Down => 1.0,
+                Key::Home => f32::NEG_INFINITY,
+                Key::End => f32::INFINITY,
+                _ => return KeyAction::Ignored,
+            };
+            if self.settings_max == 0.0 {
+                return KeyAction::Ignored;
+            }
+            self.scroll_page(by);
+            return KeyAction::Handled;
         }
         // The chosen voice's star, as its tile's star button or a right click gives it.
         if key == Key::Star {
