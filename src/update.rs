@@ -192,8 +192,8 @@ pub fn download(m: &Manifest) -> Option<(String, File)> {
     files::create_dirs(&dir).ok()?;
     let path = format!("{dir}\\goby-{}.exe", show(m.version));
     let deadline = Instant::now() + DOWNLOAD_WITHIN;
-    let body = m.urls.iter().find_map(|url| get(url, m.size, deadline).filter(|b| b.len() as u64 == m.size))?;
-    if sha256(&body) != Some(m.sha256) || !files::write(&path, &body) {
+    let body = m.first_right(|url| get(url, m.size, deadline), sha256)?;
+    if !files::write(&path, &body) {
         return None;
     }
     let file = File::locked(&path)?;

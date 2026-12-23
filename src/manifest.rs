@@ -23,6 +23,19 @@ pub struct Manifest {
     pub urls: Vec<String>,
 }
 
+impl Manifest {
+    /// The executable from the first address that serves the right one: `get` downloads an
+    /// address and `hash` is a file's SHA-256. A host with a wrong file is passed over like
+    /// one that is down.
+    pub fn first_right(
+        &self,
+        get: impl FnMut(&String) -> Option<Vec<u8>>,
+        hash: impl Fn(&[u8]) -> Option<[u8; 32]>,
+    ) -> Option<Vec<u8>> {
+        self.urls.iter().filter_map(get).find(|b| b.len() as u64 == self.size && hash(b) == Some(self.sha256))
+    }
+}
+
 /// A number as the release is written: digits only, and no leading zero before another digit.
 /// `whole` also takes a `+` and zeros in front, which a manifest never carries.
 fn plain(s: &str) -> Option<u64> {
@@ -170,6 +183,24 @@ mod tests {
         assert!(parse(&with("size 1000", "size 999999999")).is_none());
         assert!(parse(&with(SHA, "abc")).is_none());
         assert!(parse("goby update\nversion 1.2.3\nsize 10\nsha256 00\n").is_none());
+    }
+
+    #[test]
+    fn a_host_with_a_wrong_file_is_passed_over() {
+        // Stands in for SHA-256: thirty-two times the first byte.
+        let hash = |b: &[u8]| b.first().map(|b| [*b; 32]);
+        let hosts = ["https://down.test/a", "https://short.test/a", "https://other.test/a", "https://right.test/a"];
+        let mut m = Manifest { version: (1, 2, 3), size: 4, sha256: [7; 32], urls: hosts.map(String::from).to_vec() };
+        let serve = |url: &String| match url.as_str() {
+            "https://down.test/a" => None,
+            "https://short.test/a" => Some(vec![7; 3]),
+            "https://other.test/a" => Some(vec![8; 4]),
+            _ => Some(vec![7; 4]),
+        };
+        assert_eq!(m.first_right(serve, hash), Some(vec![7; 4]));
+        assert_eq!(m.first_right(serve, |_| None), None, "a hash that was not computed matches nothing");
+        m.urls.pop();
+        assert_eq!(m.first_right(serve, hash), None);
     }
 
     #[test]
