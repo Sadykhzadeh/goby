@@ -172,6 +172,18 @@ fn join(items: &[String]) -> String {
     items.iter().map(|s| s.replace('%', "%25").replace(',', "%2C")).collect::<Vec<_>>().join(",")
 }
 
+/// A switch: 1, true, on or yes, and 0, false, off or no, in any case. Anything else leaves
+/// it as it is.
+#[inline(never)]
+fn switch(dst: &mut bool, v: &str) {
+    let is = |words: [&str; 4]| words.iter().any(|w| v.eq_ignore_ascii_case(w));
+    if is(["1", "true", "on", "yes"]) {
+        *dst = true;
+    } else if is(["0", "false", "off", "no"]) {
+        *dst = false;
+    }
+}
+
 /// A knob's value, or `default` when it is not a finite number. "NaN" parses as a float
 /// and comes through `clamp` unchanged, and one NaN gain turns every sample after it to NaN.
 #[inline(never)]
@@ -355,21 +367,21 @@ impl Settings {
                 }
                 "semitones" => s.semitones = number(v, s.semitones, -12.0, 12.0),
                 "volume" => s.volume = number(v, s.volume, 0.0, 2.0),
-                "monitor" => s.monitor = v == "1",
-                "enabled" => s.enabled = v != "0",
+                "monitor" => switch(&mut s.monitor, v),
+                "enabled" => switch(&mut s.enabled, v),
                 "mic_gain_db" => s.mic_gain_db = number(v, s.mic_gain_db, -12.0, 24.0),
-                "gate" => s.gate = v == "1",
+                "gate" => switch(&mut s.gate, v),
                 "gate_db" => s.gate_db = number(v, s.gate_db, -80.0, -10.0),
-                "exclusive_mic" => s.exclusive = v == "1",
+                "exclusive_mic" => switch(&mut s.exclusive, v),
                 "routed" => list(&mut s.routed, v),
                 "unroute" => list(&mut s.unroute, v),
-                "cable_named_tried" => s.cable_named_tried = v == "1",
-                "tray" => s.tray = v != "0",
-                "tray_told" => s.tray_told = v == "1",
-                "hotkeys" => s.hotkeys = v != "0",
+                "cable_named_tried" => switch(&mut s.cable_named_tried, v),
+                "tray" => switch(&mut s.tray, v),
+                "tray_told" => switch(&mut s.tray_told, v),
+                "hotkeys" => switch(&mut s.hotkeys, v),
                 "favorites" => list(&mut s.favorites, v),
                 "presets" => presets(&mut s.presets, v),
-                "updates" => s.updates = v != "0",
+                "updates" => switch(&mut s.updates, v),
                 "update_checked" => s.update_checked = whole(v).unwrap_or(0),
                 "dry_mix" => s.dry_mix = number(v, s.dry_mix, 0.0, 1.0),
                 "lang" => {
@@ -848,6 +860,35 @@ mod tests {
         );
         assert_eq!((s.semitones, s.volume, s.mic_gain_db, s.update_checked), (-12.0, 1.0, 24.0, 0));
         assert_eq!(Settings::parse("update_checked=+18446744073709551615\n").update_checked, u64::MAX);
+    }
+
+    #[test]
+    fn switches_read_the_usual_words_and_anything_else_is_the_default() {
+        let all = |word: &str| {
+            let keys = [
+                "monitor",
+                "enabled",
+                "gate",
+                "exclusive_mic",
+                "cable_named_tried",
+                "tray",
+                "tray_told",
+                "hotkeys",
+                "updates",
+            ];
+            let s = Settings::parse(&keys.map(|k| format!("{k}={word}\n")).concat());
+            let Settings { monitor, enabled, gate, exclusive, cable_named_tried, .. } = s;
+            [monitor, enabled, gate, exclusive, cable_named_tried, s.tray, s.tray_told, s.hotkeys, s.updates]
+        };
+        for word in ["1", "true", "On", "YES"] {
+            assert_eq!(all(word), [true; 9], "{word}");
+        }
+        for word in ["0", "False", "off", "no"] {
+            assert_eq!(all(word), [false; 9], "{word}");
+        }
+        for word in ["", "2", "-1", "maybe"] {
+            assert_eq!(all(word), [false, true, false, false, false, true, false, true, true], "{word:?}");
+        }
     }
 
     #[test]
