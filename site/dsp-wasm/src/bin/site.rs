@@ -236,6 +236,11 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("js.nomic", "No microphone was found on this device.", "На этом устройстве нет микрофона."),
     (
+        "js.busy",
+        "The microphone did not open. Close other programs that may be using it and try again.",
+        "Микрофон не открылся. Закройте другие программы, которые могут его занимать, и попробуйте снова.",
+    ),
+    (
         "js.lost",
         "The microphone went away: it was unplugged, or its permission was taken back.",
         "Микрофон пропал: его отключили или отозвали разрешение.",

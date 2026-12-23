@@ -779,6 +779,22 @@ test("a browser that has no audio to give leaves the button off and says why", a
   assert.equal(hears(), false);
 });
 
+test("each way a microphone fails to open has its own words", async () => {
+  for (const [name, expected] of [
+    ["NotAllowedError", /^The microphone was not allowed/],
+    ["NotFoundError", /^No microphone was found/],
+    ["NotReadableError", /^The microphone did not open\. Close other programs/],
+    ["AbortError", /^The voices could not start here: hardware$/],
+  ]) {
+    const { toggle, shown } = await openLive({
+      liveModule: { start: () => Promise.reject(Object.assign(new Error("hardware"), { name })) },
+    });
+    await toggle();
+    assert.equal(shown()[0], "Try it with your microphone", name);
+    assert.match(shown()[1], expected);
+  }
+});
+
 test("the hero's pause control holds the voices, and a second press turns them again", () => {
   const siteJs = readFileSync(join(docs, "site.js"), "utf8");
   const run = runSiteScript(siteJs, { clock: 10_000 });

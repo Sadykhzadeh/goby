@@ -257,6 +257,7 @@ async function begin() {
     if (mine !== run) return;
     failed(err?.name === "NotAllowedError" ? T.denied
       : err?.name === "NotFoundError" ? T.nomic
+      : err?.name === "NotReadableError" ? T.busy
       : T.failed + (err?.message || err));
   }
 }
