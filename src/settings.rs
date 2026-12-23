@@ -4,6 +4,10 @@
 #[cfg(windows)]
 use crate::files;
 
+/// The most that is kept of settings this version does not know. A damaged file is read as
+/// such too, and what it holds should not be carried along without end.
+const UNKNOWN_MAX: usize = 4096;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub input: String,
@@ -48,6 +52,8 @@ pub struct Settings {
     pub lang: String,
     /// Where the window was when it was last hidden or closed; `None` lets Windows choose.
     pub window: Option<Placement>,
+    /// Lines with keys this version does not know, from a newer one: saved as they were read.
+    pub unknown: String,
 }
 
 /// The window's normal (not maximised) rectangle in screen pixels, and whether it was
@@ -151,6 +157,7 @@ impl Default for Settings {
             update_checked: 0,
             lang: "auto".into(),
             window: None,
+            unknown: String::new(),
         }
     }
 }
@@ -262,6 +269,17 @@ pub fn parse_decimal(s: &str) -> Option<f32> {
 /// rest of it would be read as a setting of its own.
 fn one_line(v: &str) -> String {
     v.replace('\n', " ")
+}
+
+/// Adds a line of a setting this version does not know, unless its key is not one Goby would
+/// write or there are too many.
+fn keep(dst: &mut String, key: &str, v: &str) {
+    let named = !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if named && dst.len() + key.len() + v.len() + 2 <= UNKNOWN_MAX {
+        for part in [key, "=", v, "\n"] {
+            dst.push_str(part);
+        }
+    }
 }
 
 /// Replaces a text value in place.
@@ -391,7 +409,9 @@ impl Settings {
                     }
                 }
                 "window" => placement(&mut s.window, v),
-                _ => {}
+                // Keys of old versions that nothing reads any more.
+                "exclusive" | "preset" => {}
+                key => keep(&mut s.unknown, key, v),
             }
         }
         // Files from before the voice catalog stored an absolute pitch per preset; as an
@@ -404,7 +424,7 @@ impl Settings {
 
     pub fn render(&self) -> String {
         format!(
-            "input={}\noutput={}\nvoice={}\nsemitones={}\nvolume={}\nmonitor={}\nenabled={}\nmic_gain_db={}\ngate={}\ngate_db={}\ndry_mix={}\nexclusive_mic={}\nrouted={}\nunroute={}\ncable_named_tried={}\ntray={}\ntray_told={}\nhotkeys={}\nfavorites={}\npresets={}\nupdates={}\nupdate_checked={}\nlang={}\nwindow={}\n",
+            "input={}\noutput={}\nvoice={}\nsemitones={}\nvolume={}\nmonitor={}\nenabled={}\nmic_gain_db={}\ngate={}\ngate_db={}\ndry_mix={}\nexclusive_mic={}\nrouted={}\nunroute={}\ncable_named_tried={}\ntray={}\ntray_told={}\nhotkeys={}\nfavorites={}\npresets={}\nupdates={}\nupdate_checked={}\nlang={}\nwindow={}\n{}",
             one_line(&self.input),
             one_line(&self.output),
             one_line(&self.voice),
@@ -439,6 +459,7 @@ impl Settings {
             self.update_checked,
             self.lang,
             self.window.map_or(String::new(), |p| format!("{},{},{},{},{}", p.x, p.y, p.w, p.h, p.maximized as u8)),
+            self.unknown,
         )
     }
 
@@ -529,6 +550,7 @@ mod tests {
             update_checked: 1_794_000_000,
             lang: "ru".into(),
             window: Some(Placement { x: -1500, y: 40, w: 1000, h: 720, maximized: true }),
+            unknown: "future=1\n".into(),
         };
         assert_eq!(Settings::parse(&s.render()), s);
     }
@@ -583,6 +605,28 @@ mod tests {
         }
         assert_eq!(Settings::parse("voice=demon\n").window, None);
         assert_eq!(Settings::default().window, None);
+    }
+
+    #[test]
+    fn settings_of_a_newer_version_are_saved_again() {
+        let s = Settings::parse("voice=demon\nreverb = 0.5, wide\nhotkey_mute=Ctrl+M\nvolume=1.5\n");
+        assert_eq!((s.voice.as_str(), s.volume), ("demon", 1.5));
+        let text = s.render();
+        assert!(text.ends_with("\nreverb=0.5, wide\nhotkey_mute=Ctrl+M\n"), "{text}");
+        assert_eq!(Settings::parse(&text).render(), text, "and not once more at every save");
+        // A key that went out of use, and lines that are no setting.
+        let s = Settings::parse("preset=1\nexclusive=1\n=1\n# note = 1\n\0\0=1\nnoise\nlang=xx\n");
+        assert_eq!(s, Settings::default());
+    }
+
+    #[test]
+    fn only_so_much_of_what_is_not_known_is_kept() {
+        let many: String = (0..10_000).map(|i| format!("key{i}=value\n")).collect();
+        let s = Settings::parse(&format!("huge={}\n{many}voice=demon\n", "x".repeat(1 << 20)));
+        assert_eq!(s.voice, "demon");
+        assert!(s.unknown.starts_with("key0=value\nkey1=value\n") && s.unknown.ends_with("=value\n"));
+        assert!((UNKNOWN_MAX - 20..=UNKNOWN_MAX).contains(&s.unknown.len()), "{}", s.unknown.len());
+        assert_eq!(Settings::parse(&s.render()), s);
     }
 
     #[test]
@@ -981,6 +1025,7 @@ mod tests {
             update_checked: 1_794_000_000,
             lang: "ru".into(),
             window: Some(Placement { x: -1500, y: 40, w: 1000, h: 720, maximized: true }),
+            unknown: "future=1\n".into(),
         }
     }
 
