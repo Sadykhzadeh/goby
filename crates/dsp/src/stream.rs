@@ -9,6 +9,9 @@ use crate::ring::Consumer;
 /// Ring fill the outputs steer towards. Larger is safer, smaller is snappier.
 const TARGET_MS: f64 = 12.0;
 
+/// Length of the fade over a break in the audio, long enough not to be heard as a click.
+const FADE_MS: u32 = 5;
+
 /// Sample format of a stream's buffer; shared mode is always float, exclusive mode is not.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sample {
@@ -83,6 +86,13 @@ pub struct Reader {
     start: f64,
     priming: bool,
     underruns: u32,
+    /// The last sample played.
+    last: f32,
+    /// Over a break the output fades from the sample it had reached, `held`, into whatever plays
+    /// next. `fade_left` counts the frames of that fade down from `fade_len`.
+    held: f32,
+    fade_left: u32,
+    fade_len: u32,
 }
 
 impl Reader {
@@ -99,6 +109,10 @@ impl Reader {
             start: target,
             priming: true,
             underruns: 0,
+            last: 0.0,
+            held: 0.0,
+            fade_left: 0,
+            fade_len: (rate * FADE_MS / 1000).max(1),
         }
     }
 
@@ -138,12 +152,31 @@ impl Reader {
     }
 
     fn next(&mut self) -> f32 {
+        let mut x = self.read();
+        if self.fade_left > 0 {
+            self.fade_left -= 1;
+            let t = self.fade_left as f32 / self.fade_len as f32;
+            x += (self.held - x) * t * t * (3.0 - 2.0 * t);
+        }
+        self.last = x;
+        x
+    }
+
+    /// Fades from where the output is now into what `read` returns from here on.
+    fn cover_break(&mut self) {
+        self.held = self.last;
+        self.fade_left = self.fade_len;
+    }
+
+    /// The next frame as the ring has it, silence while it fills up.
+    fn read(&mut self) -> f32 {
         let avail = self.ring.len() as f64;
         if self.priming {
             if avail < self.start {
                 return 0.0;
             }
             self.priming = false;
+            self.cover_break();
         }
         // After a long stall, throw away the backlog instead of playing it late.
         if avail > self.target * 4.0 {
@@ -161,6 +194,7 @@ impl Reader {
                 None => {
                     self.priming = true;
                     self.underruns += 1;
+                    self.cover_break();
                     return 0.0;
                 }
             }
@@ -306,6 +340,47 @@ mod tests {
         assert!(r.underruns() >= 1, "no underrun counted");
         assert!(out[3500..].iter().all(|&s| s == 0.0), "output after the data ran out is not silence");
         assert!(out[..200].iter().all(|&s| (0.0..=0.3).contains(&s)), "data before the underrun was altered");
+    }
+
+    /// A 200 Hz tone in 10 ms packets, each ending at the tone's peak, played in the cable's
+    /// 128-frame periods. `packets` and `periods` say which of them happen, by their place in time
+    /// in frames.
+    fn play_tone(seconds: u32, packets: impl Fn(u32) -> bool, periods: impl Fn(u32) -> bool) -> (Vec<f32>, Reader) {
+        let (packet, period) = (RATE / 100, 128);
+        let (mut prod, cons) = ring(RATE as usize);
+        let mut r = Reader::new(cons, RATE);
+        r.set_target(packet, period);
+        let mut out = Vec::new();
+        for t in 0..RATE * seconds {
+            if t % packet == 0 && packets(t) {
+                for i in t..t + packet {
+                    prod.push((0.5 * (std::f64::consts::TAU * 200.0 * i as f64 / RATE as f64).cos()) as f32);
+                }
+            }
+            if t % period == 0 && periods(t) {
+                out.extend((0..period).map(|_| r.next()));
+            }
+        }
+        (out, r)
+    }
+
+    /// The steepest that tone gets from one sample to the next.
+    const TONE_STEP: f32 = 0.5 * std::f32::consts::TAU * 200.0 / RATE as f32;
+
+    fn largest_step(out: &[f32]) -> f32 {
+        out.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+    }
+
+    /// The capture misses 60 ms in the middle of a loud tone: the output fades out of it and back
+    /// in, with no step much larger than the tone's own.
+    #[test]
+    fn a_stall_fades_out_and_back_in_instead_of_clicking() {
+        let (out, r) = play_tone(1, |t| !(24_000..24_000 + RATE * 60 / 1000).contains(&t), |_| true);
+        assert_eq!(r.underruns(), 1);
+        assert!(out.windows(1000).any(|w| w.iter().all(|&s| s == 0.0)), "no silence in the stall");
+        assert!(out[out.len() - 4800..].iter().any(|s| s.abs() > 0.49), "the tone does not come back");
+        let largest = largest_step(&out);
+        assert!(largest < TONE_STEP * 1.5, "a stall steps the output by {largest}, the tone alone by {TONE_STEP}");
     }
 
     /// Capture that runs ahead of the reader fills the ring, then the newest samples are
