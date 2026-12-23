@@ -146,6 +146,13 @@ enum Hit {
     Gallery,
 }
 
+impl Hit {
+    /// Pressing it takes its own row off a list, and the ones after it close up.
+    fn shifts_rows(self) -> bool {
+        matches!(self, Hit::DropPreset(_) | Hit::Remove(_) | Hit::Offer(_))
+    }
+}
+
 impl Knob {
     /// (minimum, maximum, step, reset value)
     fn range(self) -> (f32, f32, f32, f32) {

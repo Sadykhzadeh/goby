@@ -908,3 +908,23 @@ fn the_arrows_home_and_end_scroll_the_settings_page() {
     app.draw(&Record::default());
     assert!(matches!(app.key(Key::Down), KeyAction::Ignored));
 }
+
+#[test]
+fn a_key_held_down_on_a_program_moves_that_one_only() {
+    let routed = ["cs2.exe", "discord.exe", "zoom.exe"].map(String::from).to_vec();
+    let (mut app, _) = window(Settings { routed, ..demo::settings() }, false, WIDTH);
+    open(&mut app, Page::Programs);
+    let hold = |app: &mut App<DemoHost>, on: Hit| {
+        tab_to(app, on);
+        for _ in 0..4 {
+            assert!(matches!(app.key(Key::Enter), KeyAction::Handled));
+            app.draw(&Record::default());
+        }
+        ring(app);
+    };
+    hold(&mut app, Hit::Remove(0));
+    assert_eq!(app.settings.routed, ["discord.exe", "zoom.exe"]);
+    let first = app.mic_apps[0].exe.clone();
+    hold(&mut app, Hit::Offer(0));
+    assert_eq!(app.settings.routed, ["discord.exe", "zoom.exe", &first]);
+}

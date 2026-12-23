@@ -146,7 +146,7 @@ impl<H: Host> App<H> {
             return None;
         }
         let hit = self.hit_at(self.mouse);
-        if matches!(hit, Hit::DropPreset(_) | Hit::Remove(_) | Hit::Offer(_)) {
+        if hit.shifts_rows() {
             self.shifted = Some((self.mouse, SETTLE));
         }
         self.activate(hit, double)
@@ -482,10 +482,15 @@ impl<H: Host> App<H> {
         if matches!(key, Key::Enter | Key::Space) && self.keyboard {
             return match self.focus {
                 Hit::None | Hit::Gallery | Hit::Slider(_) => KeyAction::Ignored,
-                hit => match self.activate(hit, false) {
-                    Some(menu) => KeyAction::Menu(menu),
-                    None => KeyAction::Handled,
-                },
+                hit => {
+                    let menu = self.activate(hit, false);
+                    // The next row is in this one's place now, and a key held down would press
+                    // that too: the focus goes to the page's own item, which does nothing here.
+                    if hit.shifts_rows() {
+                        self.focus = Hit::Nav(self.page);
+                    }
+                    menu.map_or(KeyAction::Handled, KeyAction::Menu)
+                }
             };
         }
         // The arrows move a focused slider one step and Home and End all the way, and leave the
