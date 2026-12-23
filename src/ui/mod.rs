@@ -505,11 +505,13 @@ impl<H: Host> App<H> {
     }
 
     /// A cable installed while Goby runs is picked up within two seconds: the voice goes
-    /// to it and it gets its Goby name, with no restart.
+    /// to it, unless another output was chosen, and it gets its Goby name, with no restart.
     fn look_for_cable(&mut self) {
         let Some((play, _)) = self.host.cable() else { return };
         self.refresh_devices();
-        if let Some(i) = self.outputs.iter().position(|e| e.id == play.id) {
+        if self.settings.output.is_empty()
+            && let Some(i) = self.outputs.iter().position(|e| e.id == play.id)
+        {
             self.output = i;
         }
         self.restart();
@@ -613,11 +615,12 @@ impl<H: Host> App<H> {
             return;
         };
         // A device opened in place of an unplugged one is not a choice: the setting keeps
-        // naming the one to go back to. Only a first run with nothing chosen adopts these.
+        // naming the one to go back to. Only a first run with nothing chosen adopts these, and
+        // of the outputs only the cable: until it is installed, any other just stands in.
         if self.settings.input.is_empty() {
             self.settings.input = mic.id.clone();
         }
-        if self.settings.output.is_empty() {
+        if self.settings.output.is_empty() && self.cable.as_ref().is_some_and(|(play, _)| play.id == out.id) {
             self.settings.output = out.id.clone();
         }
         let mut targets = vec![out.id.clone()];

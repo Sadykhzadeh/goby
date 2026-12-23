@@ -664,3 +664,39 @@ fn a_voice_starred_twice_in_the_settings_file_is_listed_and_stepped_once() {
         .collect();
     assert_eq!(order, ["robot", "helium", "demon"].map(|id| voices::index_of(id).unwrap()));
 }
+
+/// The setup steps promise that Goby connects by itself, so the output it fell back on before
+/// there was a cable must not pass for a choice.
+#[test]
+fn a_cable_installed_later_is_used_without_choosing_it() {
+    let mut host = DemoHost::default();
+    host.faults.away = vec!["cable-play"];
+    let mut app = App::new(host, demo::settings(), Theme::new(true, [0; 7]), 96.0);
+    assert_eq!(last_opened(&app), ("mic", "speakers"), "nothing else to play to yet");
+    // Installed while Goby is open: it is found, and it stays the output.
+    app.host.faults.away.clear();
+    wait(&mut app, 10);
+    assert_eq!(last_opened(&app), ("mic", "cable-play"));
+    assert_eq!(app.settings.output, "cable-play");
+}
+
+#[test]
+fn a_cable_installed_while_goby_was_closed_is_used_at_the_next_start() {
+    let mut host = DemoHost::default();
+    host.faults.away = vec!["cable-play"];
+    let app = App::new(host, demo::settings(), Theme::new(true, [0; 7]), 96.0);
+    let app = App::new(DemoHost::default(), app.settings.clone(), Theme::new(true, [0; 7]), 96.0);
+    assert_eq!(last_opened(&app), ("mic", "cable-play"));
+}
+
+#[test]
+fn an_output_that_was_chosen_stays_when_a_cable_turns_up() {
+    let mut host = DemoHost::default();
+    host.faults.away = vec!["cable-play"];
+    let s = Settings { output: "headphones".into(), ..demo::settings() };
+    let mut app = App::new(host, s, Theme::new(true, [0; 7]), 96.0);
+    app.host.faults.away.clear();
+    wait(&mut app, 10);
+    assert!(app.cable.is_some());
+    assert!(app.host.faults.opened.iter().all(|(_, out)| out == "headphones"), "{:?}", app.host.faults.opened);
+}
