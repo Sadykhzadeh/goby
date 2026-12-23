@@ -1020,3 +1020,17 @@ fn a_voice_only_a_newer_goby_knows_is_kept_until_another_is_picked() {
     click(&mut app, tile, false);
     assert_eq!(app.settings.voice, "minion", "picked, though it was playing already");
 }
+
+#[test]
+fn every_notch_of_a_knob_is_saved_as_the_round_number_it_is() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    for k in [Knob::Tone, Knob::Volume, Knob::Mix, Knob::Gain, Knob::Gate] {
+        let (lo, hi, step, _) = k.range();
+        for n in 0..=((hi - lo) / step).round() as usize {
+            app.set_knob(k, lo + n as f32 * step);
+            let saved = write_decimal(app.knob(k));
+            let decimals = saved.split_once('.').map_or(0, |(_, d)| d.len());
+            assert!(decimals <= 2, "{k:?} at notch {n} is saved as {saved}");
+        }
+    }
+}

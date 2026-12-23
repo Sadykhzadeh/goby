@@ -703,8 +703,10 @@ impl<H: Host> App<H> {
 
     fn set_knob(&mut self, k: Knob, v: f32) {
         let (lo, hi, step, _) = k.range();
-        // Plus zero, as rounding a little below zero gives -0, and that would be shown and saved.
-        let v = clamp((v / step).round() * step, lo, hi) + 0.0;
+        // By how many steps make one rather than by the step: 0.05 is not exact, and 36 times it
+        // is 1.8000001. Plus zero, as rounding a little below zero gives -0. Either would be saved.
+        let per_one = (1.0 / step).round();
+        let v = clamp((v * per_one).round() / per_one, lo, hi) + 0.0;
         let s = &mut self.settings;
         match k {
             Knob::Tone => s.semitones = v,
