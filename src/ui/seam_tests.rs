@@ -124,6 +124,23 @@ fn a_device_menu_chooses_by_key() {
     assert!(app.host.live, "speakers are heard");
 }
 
+/// Goes to `page` with a click on the rail, past the animation, and draws it.
+fn open(app: &mut App<DemoHost>, page: Page) {
+    app.still = true;
+    let r = hit(app, Hit::Nav(page));
+    app.down((r.l + 5.0, r.t + 5.0), false);
+    app.up();
+    app.tick();
+    app.draw(&Record::default());
+}
+
+/// Everything the window writes now.
+fn drawn(app: &mut App<DemoHost>) -> Vec<String> {
+    let g = Record::default();
+    app.draw(&g);
+    g.texts.take().into_iter().map(|(t, _)| t).collect()
+}
+
 /// Lets `secs` pass on the sample system's clock, half a second at a time.
 fn wait(app: &mut App<DemoHost>, secs: u64) {
     for _ in 0..secs * 2 {
@@ -253,11 +270,6 @@ fn a_program_is_not_shown_hearing_goby_once_the_cable_is_gone() {
     app.shown = true;
     app.down((app.lay.nav_programs.l + 5.0, app.lay.nav_programs.t + 5.0), false);
     wait(&mut app, 3);
-    let drawn = |app: &mut App<DemoHost>| {
-        let g = Record::default();
-        app.draw(&g);
-        g.texts.take().into_iter().map(|(t, _)| t).collect::<Vec<_>>()
-    };
     let live = tr!("programs.live");
     assert!(drawn(&mut app).iter().any(|t| t == live), "CS2 is recording from Goby");
     unplug(&mut app, &["cable-play"]);
@@ -500,15 +512,17 @@ fn tab_reaches_the_sliders_scrolled_out_of_the_settings_page() {
     assert!(slider.t >= pane.t && slider.b <= pane.b, "{slider:?} is outside {pane:?}");
 }
 
+/// The keyboard's focus ring as drawn now, and the clip it is drawn under.
+fn ring(app: &mut App<DemoHost>) -> (R, Option<R>) {
+    let g = Record::default();
+    app.draw(&g);
+    let text = app.theme.text();
+    let found = g.strokes.borrow().iter().find(|(_, c, _)| *c == text).map(|(r, _, clip)| (*r, *clip));
+    found.expect("a ring")
+}
+
 #[test]
 fn the_focus_ring_stays_inside_its_pane_and_is_whole_at_the_edge() {
-    let ring = |app: &mut App<DemoHost>| {
-        let g = Record::default();
-        app.draw(&g);
-        let text = app.theme.text();
-        let found = g.strokes.borrow().iter().find(|(_, c, _)| *c == text).map(|(r, _, clip)| (*r, *clip));
-        found.expect("a ring")
-    };
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     app.still = true;
     // The first tile sits in the corner of the gallery, and its ring lies just outside it.
@@ -663,4 +677,487 @@ fn a_voice_starred_twice_in_the_settings_file_is_listed_and_stepped_once() {
         })
         .collect();
     assert_eq!(order, ["robot", "helium", "demon"].map(|id| voices::index_of(id).unwrap()));
+}
+
+/// The setup steps promise that Goby connects by itself, so the output it fell back on before
+/// there was a cable must not pass for a choice.
+#[test]
+fn a_cable_installed_later_is_used_without_choosing_it() {
+    let mut host = DemoHost::default();
+    host.faults.away = vec!["cable-play"];
+    let mut app = App::new(host, demo::settings(), Theme::new(true, [0; 7]), 96.0);
+    assert_eq!(last_opened(&app), ("mic", "speakers"), "nothing else to play to yet");
+    // Installed while Goby is open: it is found, and it stays the output.
+    app.host.faults.away.clear();
+    wait(&mut app, 10);
+    assert_eq!(last_opened(&app), ("mic", "cable-play"));
+    assert_eq!(app.settings.output, "cable-play");
+}
+
+#[test]
+fn a_cable_installed_while_goby_was_closed_is_used_at_the_next_start() {
+    let mut host = DemoHost::default();
+    host.faults.away = vec!["cable-play"];
+    let app = App::new(host, demo::settings(), Theme::new(true, [0; 7]), 96.0);
+    let app = App::new(DemoHost::default(), app.settings.clone(), Theme::new(true, [0; 7]), 96.0);
+    assert_eq!(last_opened(&app), ("mic", "cable-play"));
+}
+
+#[test]
+fn an_output_that_was_chosen_stays_when_a_cable_turns_up() {
+    let mut host = DemoHost::default();
+    host.faults.away = vec!["cable-play"];
+    let s = Settings { output: "headphones".into(), ..demo::settings() };
+    let mut app = App::new(host, s, Theme::new(true, [0; 7]), 96.0);
+    app.host.faults.away.clear();
+    wait(&mut app, 10);
+    assert!(app.cable.is_some());
+    assert!(app.host.faults.opened.iter().all(|(_, out)| out == "headphones"), "{:?}", app.host.faults.opened);
+}
+
+#[test]
+fn a_voice_sent_past_the_cable_is_said_to_reach_no_program_and_leads_to_the_output() {
+    for (ru, hears) in [(false, "hears Goby"), (true, "слышит Goby")] {
+        let (mut app, _) = window(Settings { output: "speakers".into(), ..demo::settings() }, ru, WIDTH);
+        app.shown = true;
+        assert_eq!(last_opened(&app), ("mic", "speakers"));
+        assert!(drawn(&mut app).iter().any(|t| t == tr!("scope.aside")), "the voices page says all is well");
+        open(&mut app, Page::Programs);
+        let texts = drawn(&mut app);
+        assert!(texts.iter().any(|t| t.contains("Speakers") && t.contains("Goby")), "{texts:?}");
+        assert_eq!(texts.iter().filter(|t| *t == tr!("programs.aside")).count(), 2, "both programs: {texts:?}");
+        assert!(!texts.iter().any(|t| t.contains(hears) && t != tr!("programs.aside")), "{texts:?}");
+        // The card leads to the setting, from the keyboard as well, and choosing the cable ends it.
+        tab_to(&mut app, Hit::ChooseDevice);
+        assert!(matches!(app.key(Key::Enter), KeyAction::Handled));
+        app.draw(&Record::default());
+        let card = hit(&app, Hit::Pick(Pick::Out));
+        let menu = app.down((card.l + 5.0, card.t + 5.0), false).expect("a menu");
+        app.menu_done(menu.pick, Some("cable-play".into()));
+        open(&mut app, Page::Programs);
+        assert!(!drawn(&mut app).iter().any(|t| t == tr!("programs.aside")));
+        open(&mut app, Page::Voices);
+        assert!(!drawn(&mut app).iter().any(|t| t == tr!("scope.aside")));
+    }
+}
+
+/// Installing the cable can leave it as Windows' default output, and there "Hear myself" played
+/// to nobody.
+#[test]
+fn hearing_yourself_goes_to_a_real_output_when_the_cable_is_windows_default() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.host.faults.default_output = Some("cable-play");
+    app.flip(Switch::Monitor);
+    assert!(app.host.live, "the switch is on and nothing is heard");
+    assert!(drawn(&mut app).iter().any(|t| t == "Speakers"), "where it is heard is said");
+    app.flip(Switch::Monitor);
+    let (mut app, _) = window(Settings { output: "headphones".into(), ..demo::settings() }, false, WIDTH);
+    app.host.faults.default_output = Some("cable-play");
+    app.flip(Switch::Monitor);
+    assert!(drawn(&mut app).iter().any(|t| t == "Headphones"), "the chosen output is heard already");
+}
+
+#[test]
+fn hearing_yourself_with_no_output_but_the_cable_says_so() {
+    let mut host = DemoHost::default();
+    host.faults.away = vec!["speakers", "headphones"];
+    host.faults.default_output = Some("cable-play");
+    let s = Settings { monitor: true, ..demo::settings() };
+    let mut app = App::new(host, s, Theme::new(true, [0; 7]), 96.0);
+    assert!(app.healthy && !app.host.live);
+    assert!(drawn(&mut app).iter().any(|t| t == "No headphones found"));
+}
+
+/// Presses in the middle of `r` as a mouse does, then lets the window draw a frame.
+fn click(app: &mut App<DemoHost>, r: R, double: bool) {
+    let p = ((r.l + r.r) / 2.0, (r.t + r.b) / 2.0);
+    app.moved(p);
+    app.draw(&Record::default());
+    app.down(p, double);
+    app.up();
+    app.tick();
+    app.draw(&Record::default());
+}
+
+/// The delete corner of the saved voice `p`, which shows once the pointer is on its tile.
+fn corner(app: &mut App<DemoHost>, p: usize) -> R {
+    let tile = hit(app, Hit::Preset(p));
+    app.moved((tile.l + 5.0, tile.t + 5.0));
+    app.draw(&Record::default());
+    hit(app, Hit::DropPreset(p))
+}
+
+/// Settings of someone with four saved voices.
+fn with_saved_voices() -> Settings {
+    let preset = |semitones| Preset { voice: "demon".into(), semitones, dry_mix: 0.0, volume: 1.0 };
+    Settings { presets: [1.0, 2.0, 3.0, 4.0].map(preset).to_vec(), ..demo::settings() }
+}
+
+#[test]
+fn a_double_click_deletes_one_saved_voice() {
+    let (mut app, _) = window(with_saved_voices(), false, WIDTH);
+    app.still = true;
+    let at = corner(&mut app, 0);
+    for double in [false, true, false, true] {
+        click(&mut app, at, double);
+    }
+    let left = |app: &App<DemoHost>| app.settings.presets.iter().map(|p| p.semitones).collect::<Vec<_>>();
+    assert_eq!(left(&app), [2.0, 3.0, 4.0]);
+    assert_eq!(app.voice, 1, "nor is the next voice picked");
+    // Another one is deleted at once, and the one that came here after a moment.
+    let other = corner(&mut app, 1);
+    click(&mut app, other, false);
+    assert_eq!(left(&app), [2.0, 4.0]);
+    let at = corner(&mut app, 0);
+    click(&mut app, at, false);
+    for _ in 0..30 {
+        app.tick();
+    }
+    let at = corner(&mut app, 0);
+    click(&mut app, at, false);
+    assert!(left(&app).is_empty());
+}
+
+#[test]
+fn a_double_click_takes_one_program_off_the_list_or_adds_one() {
+    let routed = ["cs2.exe", "discord.exe", "zoom.exe"].map(String::from).to_vec();
+    let (mut app, _) = window(Settings { routed, ..demo::settings() }, false, WIDTH);
+    open(&mut app, Page::Programs);
+    let at = hit(&app, Hit::Remove(0));
+    click(&mut app, at, false);
+    click(&mut app, at, true);
+    assert_eq!(app.settings.routed, ["discord.exe", "zoom.exe"]);
+    app.resize(WIDTH, 1200.0);
+    app.draw(&Record::default());
+    let second = app.mic_apps[1].exe.clone();
+    let at = hit(&app, Hit::Offer(1));
+    click(&mut app, at, false);
+    click(&mut app, at, true);
+    assert_eq!(app.settings.routed, ["discord.exe", "zoom.exe", &second]);
+}
+
+#[test]
+fn home_and_end_take_a_focused_slider_to_its_ends_and_keep_the_voice() {
+    let (mut app, _) = window(Settings { semitones: 6.0, ..demo::settings() }, false, WIDTH);
+    let voice = app.voice;
+    tab_to(&mut app, Hit::Slider(Knob::Tone));
+    assert!(matches!(app.key(Key::End), KeyAction::Handled));
+    assert_eq!((app.voice, app.settings.semitones), (voice, 12.0));
+    app.key(Key::Home);
+    assert_eq!((app.voice, app.settings.semitones), (voice, -12.0));
+}
+
+#[test]
+fn the_gallery_keys_wait_for_the_gallery_while_the_keyboard_is_on_another_control() {
+    let tuned = Settings { voice: "demon".into(), semitones: 3.0, ..demo::settings() };
+    let (mut app, _) = window(tuned, false, WIDTH);
+    let stops: Vec<Hit> = app.stops.iter().map(|(_, h)| *h).collect();
+    assert!(stops.contains(&Hit::SavePreset));
+    let plays = |app: &App<DemoHost>| (app.voice, app.settings.semitones);
+    let before = plays(&app);
+    for stop in stops.into_iter().filter(|h| !matches!(h, Hit::Gallery | Hit::Slider(_))) {
+        tab_to(&mut app, stop);
+        for key in [Key::Left, Key::Right, Key::Up, Key::Down, Key::Home, Key::End] {
+            assert!(matches!(app.key(key), KeyAction::Ignored), "{key:?} on {stop:?}");
+            assert_eq!(plays(&app), before, "{key:?} on {stop:?}");
+        }
+    }
+    // The save button goes once it is pressed, and the keys are the gallery's again.
+    tab_to(&mut app, Hit::SavePreset);
+    app.key(Key::Enter);
+    app.draw(&Record::default());
+    assert!(matches!(app.key(Key::End), KeyAction::Handled));
+    assert_ne!(plays(&app), before);
+}
+
+#[test]
+fn the_ring_shows_on_the_gallery_wherever_the_chosen_voice_is() {
+    let (mut app, _) = window(Settings { voice: "talkbox".into(), ..demo::settings() }, false, WIDTH);
+    app.still = true;
+    app.shelf = Shelf::All;
+    app.draw(&Record::default());
+    // The last voice of all is far below the first rows.
+    tab_to(&mut app, Hit::Gallery);
+    app.tick();
+    let (r, _) = ring(&mut app);
+    let gallery = app.lay.gallery;
+    assert!(r.t >= gallery.t - controls::RING && r.b <= gallery.b + controls::RING, "{r:?} is out of view");
+    // On a shelf without it the whole gallery has the ring.
+    app.shelf = Shelf::Group(Category::Creatures);
+    let (r, _) = ring(&mut app);
+    assert_eq!(r, gallery.inset(-controls::RING));
+}
+
+#[test]
+fn the_arrows_home_and_end_scroll_the_settings_page() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    open(&mut app, Page::Settings);
+    let mut press = |key: Key| {
+        assert!(matches!(app.key(key), KeyAction::Handled), "{key:?}");
+        app.tick();
+        app.draw(&Record::default());
+        (app.settings_scroll.value, app.settings_max)
+    };
+    assert_eq!(press(Key::Down).0, 72.0);
+    assert_eq!(press(Key::Up).0, 0.0);
+    let (at, max) = press(Key::End);
+    assert!(max > 0.0 && at == max, "{at} of {max}");
+    assert_eq!(press(Key::Home).0, 0.0);
+    // With all of it in view there is nothing to scroll, and the page around may want the key.
+    app.resize(WIDTH, 2000.0);
+    app.draw(&Record::default());
+    assert!(matches!(app.key(Key::Down), KeyAction::Ignored));
+}
+
+#[test]
+fn a_key_held_down_on_a_program_moves_that_one_only() {
+    let routed = ["cs2.exe", "discord.exe", "zoom.exe"].map(String::from).to_vec();
+    let (mut app, _) = window(Settings { routed, ..demo::settings() }, false, WIDTH);
+    open(&mut app, Page::Programs);
+    let hold = |app: &mut App<DemoHost>, on: Hit| {
+        tab_to(app, on);
+        for _ in 0..4 {
+            assert!(matches!(app.key(Key::Enter), KeyAction::Handled));
+            app.draw(&Record::default());
+        }
+        ring(app);
+    };
+    hold(&mut app, Hit::Remove(0));
+    assert_eq!(app.settings.routed, ["discord.exe", "zoom.exe"]);
+    let first = app.mic_apps[0].exe.clone();
+    hold(&mut app, Hit::Offer(0));
+    assert_eq!(app.settings.routed, ["discord.exe", "zoom.exe", &first]);
+}
+
+#[test]
+fn s_on_a_saved_voice_takes_that_one_out_of_favorites() {
+    let s = Settings { voice: "demon".into(), semitones: 2.0, ..with_saved_voices() };
+    let (mut app, _) = window(s, false, WIDTH);
+    let starred = app.settings.favorites.clone();
+    assert_eq!((app.shelf, app.current()), (Shelf::Favorites, Fav::Preset(1)));
+    app.key(Key::Star);
+    assert_eq!(app.settings.presets.iter().map(|p| p.semitones).collect::<Vec<_>>(), [1.0, 3.0, 4.0]);
+    assert_eq!(app.settings.favorites, starred, "the catalog's Demon is another tile");
+    // It plays on and the header offers to save it, so a slip costs nothing.
+    assert_eq!(app.settings.semitones, 2.0);
+    app.draw(&Record::default());
+    tab_to(&mut app, Hit::SavePreset);
+    app.key(Key::Enter);
+    assert_eq!(app.settings.presets.last().map(|p| p.semitones), Some(2.0));
+    // On another shelf the chosen tile is the catalog voice, and the star is that one's.
+    app.shelf = Shelf::All;
+    app.key(Key::Star);
+    assert_eq!((app.settings.presets.len(), app.settings.favorites.len()), (4, starred.len() - 1));
+}
+
+#[test]
+fn what_scrolls_under_a_resting_pointer_is_what_lights_up() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.shelf = Shelf::All;
+    app.draw(&Record::default());
+    let first = hit(&app, Hit::Tile(0));
+    let p = (first.l + 30.0, first.t + 30.0);
+    app.moved(p);
+    assert_eq!(app.hover, Hit::Tile(0));
+    let settle = |app: &mut App<DemoHost>| {
+        for _ in 0..60 {
+            app.tick();
+            app.draw(&Record::default());
+        }
+        app.hover
+    };
+    let cols = app.lay.cols;
+    app.wheel(p, -2.0);
+    assert_eq!(settle(&mut app), Hit::Tile(2 * cols), "after the wheel");
+    assert!(app.drag_scroll(p, -(TILE_H + TILE_GAP)));
+    assert_eq!(settle(&mut app), Hit::Tile(3 * cols), "after the website's wheel");
+    assert!(app.drag_scroll((p.0 + 200.0, p.1 + 100.0), TILE_H));
+    assert_eq!(settle(&mut app), Hit::None, "a finger points at nothing once it has moved on");
+    app.moved(p);
+    app.left();
+    app.key(Key::End);
+    assert_eq!(settle(&mut app), Hit::None, "nor does a pointer that is outside the window");
+}
+
+#[test]
+fn a_press_beside_the_scrollbar_s_thumb_goes_a_page_that_way() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.still = true;
+    app.shelf = Shelf::All;
+    app.draw(&Record::default());
+    let bar = hit(&app, Hit::Scrollbar(Pane::Gallery));
+    let mut press = |y: f32| {
+        app.down((bar.l + 6.0, y), false);
+        app.up();
+        app.tick();
+        app.draw(&Record::default());
+        app.gallery_scroll.value
+    };
+    let page = bar.h() - TILE_H;
+    assert_eq!(press(bar.b - 2.0), page);
+    assert_eq!(press(bar.t + 1.0), 0.0);
+    for _ in 0..20 {
+        press(bar.b - 1.0);
+    }
+    assert_eq!(app.gallery_scroll.value, app.gallery_max, "and no further than the end");
+    // The thumb, at the bottom now, still goes with the pointer.
+    app.down((bar.l + 6.0, bar.b - 10.0), false);
+    app.moved((bar.l + 6.0, bar.t));
+    app.up();
+    assert_eq!(app.gallery_scroll.value, 0.0);
+}
+
+#[test]
+fn a_voice_only_a_newer_goby_knows_is_kept_until_another_is_picked() {
+    let (mut app, _) = window(Settings { voice: "nobody".into(), ..demo::settings() }, false, WIDTH);
+    assert_eq!(voices::ALL[app.voice].id, "minion", "something plays meanwhile");
+    app.flip(Switch::Gate);
+    app.set_knob(Knob::Volume, 1.5);
+    assert_eq!(app.settings.voice, "nobody", "a save gave the choice away");
+    app.shelf = Shelf::All;
+    app.draw(&Record::default());
+    let tile = hit(&app, Hit::Tile(app.voice));
+    click(&mut app, tile, false);
+    assert_eq!(app.settings.voice, "minion", "picked, though it was playing already");
+}
+
+#[test]
+fn every_notch_of_a_knob_is_saved_as_the_round_number_it_is() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    for k in [Knob::Tone, Knob::Volume, Knob::Mix, Knob::Gain, Knob::Gate] {
+        let (lo, hi, step, _) = k.range();
+        for n in 0..=((hi - lo) / step).round() as usize {
+            app.set_knob(k, lo + n as f32 * step);
+            let saved = write_decimal(app.knob(k));
+            let decimals = saved.split_once('.').map_or(0, |(_, d)| d.len());
+            assert!(decimals <= 2, "{k:?} at notch {n} is saved as {saved}");
+        }
+    }
+}
+
+#[test]
+fn what_is_wrong_with_a_device_is_shown_whole() {
+    for ru in [false, true] {
+        for w in [MIN_W, 900.0, WIDTH] {
+            // Tuned, so the save button takes its share of the header.
+            let (mut app, _) = window(Settings { volume: 1.5, ..demo::settings() }, ru, w);
+            let troubles = [
+                tr!("status.no_mic"),
+                tr!("status.no_output"),
+                tr!("status.lost"),
+                tr!("error.no_answer"),
+                tr!("error.in_use"),
+                tr!("error.unplugged"),
+            ];
+            for status in troubles {
+                (app.healthy, app.status) = (false, status.into());
+                let g = Record::default();
+                app.draw(&g);
+                let texts = g.texts.borrow();
+                let at = texts.iter().position(|(t, _)| status.starts_with(t.as_str())).expect("the status is drawn");
+                let lines = if texts[at].0 == status { &texts[at..=at] } else { &texts[at..at + 2] };
+                assert_eq!(lines.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(" "), status);
+                for (t, r) in lines {
+                    assert!(g.measure(t, Font::Caption) <= r.w(), "{w} ru={ru}: {t:?} is cut off");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn while_the_voice_does_not_run_no_program_is_said_to_hear_it() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.shown = true;
+    open(&mut app, Page::Programs);
+    assert!(drawn(&mut app).iter().any(|t| t == "Hearing Goby right now"));
+    app.host.faults.refuse = Some(tr!("error.in_use"));
+    app.host.faults.lost = true;
+    wait(&mut app, 5);
+    let texts = drawn(&mut app);
+    assert!(texts.iter().any(|t| t == tr!("error.in_use")), "{texts:?}");
+    assert_eq!(texts.iter().filter(|t| *t == tr!("programs.aside")).count(), 2, "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Hearing Goby right now" || t == "Running, hears Goby"), "{texts:?}");
+    app.host.faults.refuse = None;
+    wait(&mut app, 5);
+    assert!(drawn(&mut app).iter().any(|t| t == "Hearing Goby right now"));
+}
+
+#[test]
+fn low_latency_is_refused_only_by_a_microphone_that_was_asked() {
+    let (mut app, _) = window(Settings { exclusive: true, ..demo::settings() }, false, WIDTH);
+    app.advanced = true;
+    open(&mut app, Page::Settings);
+    let refused = tr!("settings.exclusive.refused");
+    assert!(drawn(&mut app).iter().any(|t| t == refused), "the sample microphone never allows it");
+    unplug(&mut app, &["mic", "headset", "webcam"]);
+    wait(&mut app, 3);
+    assert!(!drawn(&mut app).iter().any(|t| t == refused), "there is no microphone to refuse it");
+}
+
+#[test]
+fn the_longest_voice_names_fit_on_their_tiles() {
+    for ru in [false, true] {
+        for w in [MIN_W, 900.0, WIDTH, 1100.0, 1280.0, 1920.0] {
+            let s = Settings { voice: "off".into(), favorites: Vec::new(), ..demo::settings() };
+            let (mut app, _) = window(s, ru, w);
+            app.resize(w, 5000.0);
+            let g = Record::default();
+            app.draw(&g);
+            let texts = g.texts.borrow();
+            for v in voices::ALL.iter() {
+                let (_, r) = texts.iter().rfind(|(t, _)| t == v.name()).expect("a tile");
+                // The longest names come to at most 8 DIPs a character in Segoe UI.
+                let needs = v.name().chars().count() as f32 * 8.0;
+                assert!(needs <= r.w(), "{w} ru={ru}: {:?} has {} of {needs}", v.name(), r.w());
+            }
+        }
+    }
+}
+
+#[test]
+fn trying_a_device_again_writes_no_settings() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.host.faults.refuse = Some(tr!("error.in_use"));
+    app.host.faults.lost = true;
+    wait(&mut app, 3);
+    let saves = app.host.saves.get();
+    wait(&mut app, 20);
+    assert_eq!(app.host.saves.get(), saves, "settings.ini is written again and again");
+    // A device that is chosen is still written down, whether it opens or not.
+    app.menu_done(Some(Pick::Mic), Some("webcam".into()));
+    assert!(app.host.saves.get() > saves);
+}
+
+#[test]
+fn enter_opens_the_menu_of_a_focused_row_that_is_out_of_view() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    open(&mut app, Page::Settings);
+    let pane = app.lay.pane;
+    // Before a frame has scrolled the row in, and after the wheel has scrolled one out.
+    tab_to(&mut app, Hit::Pick(Pick::Lang));
+    let KeyAction::Menu(menu) = app.key(Key::Enter) else { panic!("Enter right after Tab did nothing") };
+    assert_eq!(menu.at.1, pane.b, "at the edge the row comes in from");
+    tab_to(&mut app, Hit::Pick(Pick::Mic));
+    app.wheel((pane.l + 5.0, pane.t + 5.0), -20.0);
+    app.tick();
+    app.draw(&Record::default());
+    let KeyAction::Menu(menu) = app.key(Key::Enter) else { panic!("Enter after the wheel did nothing") };
+    assert_eq!(menu.at.1, pane.t, "at the edge the row went out by");
+}
+
+#[test]
+fn tab_goes_on_from_what_the_mouse_clicked() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    let order: Vec<Hit> = app.stops.iter().map(|(_, h)| *h).collect();
+    let before = |h: Hit| order[order.iter().position(|x| *x == h).unwrap() - 1];
+    let tile = hit(&app, Hit::Tile(app.voice));
+    click(&mut app, tile, false);
+    app.key(Key::BackTab);
+    assert_eq!(app.focus, before(Hit::Gallery));
+    let effect = hit(&app, Hit::Toggle(Switch::Effect));
+    click(&mut app, effect, false);
+    assert!(!app.keyboard, "a click draws no ring");
+    app.key(Key::BackTab);
+    assert_eq!(app.focus, before(Hit::Toggle(Switch::Effect)));
 }

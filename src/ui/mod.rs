@@ -9,7 +9,7 @@ use crate::draw::{Align, Canvas, Font, R, glyph};
 use crate::fx::clamp;
 use crate::host::{AppState, Endpoint, Host, Hotkey, Key, Link, MicApp, SCOPE_LEN};
 use crate::lang::{self, tr, trf};
-use crate::settings::{Preset, Settings, signed, write_decimal};
+use crate::settings::{Preset, Settings, write_decimal};
 use crate::theme::{Theme, argb, with_alpha};
 use crate::voices::{self, Category};
 
@@ -28,8 +28,9 @@ pub const WIDTH: f32 = 1000.0;
 pub const HEIGHT: f32 = 720.0;
 pub const MIN_W: f32 = 820.0;
 pub const MIN_H: f32 = 560.0;
-/// Gallery tiles never get narrower than this; extra width buys more columns.
-const TILE_MIN_W: f32 = 140.0;
+/// Gallery tiles never get narrower than this, so that the longest names fit between their
+/// margins; extra width buys more columns.
+const TILE_MIN_W: f32 = 172.0;
 const TILE_GAP: f32 = 8.0;
 /// Room on the right of a scrolling pane for its scrollbar.
 const GUTTER: f32 = 12.0;
@@ -39,6 +40,9 @@ const CARD_GAP: f32 = 4.0;
 const SETTINGS_W: f32 = 760.0;
 /// Width of the navigation rail, as in a compact WinUI NavigationView.
 const RAIL_W: f32 = 56.0;
+/// Frames a list needs to settle after a click took something off it, about two thirds of a
+/// second: longer than Windows' usual double click.
+const SETTLE: u8 = 20;
 
 /// The version shown in Settings. The website's build names the app's, not its own.
 const VERSION: &str = match option_env!("GOBY_VERSION") {
@@ -133,12 +137,21 @@ enum Hit {
     Nav(Page),
     /// A recent microphone user (index into `mic_apps`) to add with one click.
     Offer(usize),
+    /// The settings page, where the microphone and the output are chosen.
+    ChooseDevice,
     /// The VB-Cable download page.
     CableSite,
     /// The Downloads folder, where the cable's archive lands.
     Downloads,
     /// The voice gallery as one keyboard stop; its arrows move within it. Never pointed at.
     Gallery,
+}
+
+impl Hit {
+    /// Pressing it takes its own row off a list, and the ones after it close up.
+    fn shifts_rows(self) -> bool {
+        matches!(self, Hit::DropPreset(_) | Hit::Remove(_) | Hit::Offer(_))
+    }
 }
 
 impl Knob {
@@ -259,6 +272,8 @@ pub struct App<H: Host> {
     outputs: Vec<Endpoint>,
     input: usize,
     output: usize,
+    /// The voice that plays. `settings.voice` names it too, except while it stands in for one
+    /// this version does not have, which is kept until another is picked.
     voice: usize,
     shelf: Shelf,
     /// The advanced microphone settings are unfolded.
@@ -285,12 +300,23 @@ pub struct App<H: Host> {
     cable_opened: bool,
     /// When a cable installed while Goby was open was found, to say so for a while.
     cable_found: Option<Duration>,
+    /// The output "Hear myself" plays on; none while it is off or there is nowhere to play.
+    heard_on: Option<String>,
     /// Re-read device names a moment after the elevated rename was started.
     recheck_at: Option<Duration>,
 
     mouse: (f32, f32),
+    /// The pointer is over the window, at `mouse`.
+    pointed: bool,
     hover: Hit,
+    /// The page last drawn and how far it was scrolled, and whether that moved it under the
+    /// pointer since the last tick.
+    drawn: (Page, f32, f32),
+    scrolled: bool,
     drag: Option<Drag>,
+    /// Where a click moved the rows of a list, and the frames left before the pointer can press
+    /// there again: what has slid under it is not what it was aimed at.
+    shifted: Option<((f32, f32), u8)>,
     hits: Vec<(R, Hit)>,
     /// What Tab moves through, in drawing order, with where each one is (not clipped to its
     /// pane, so a row scrolled out of view still has a place to scroll back to).
@@ -343,9 +369,19 @@ fn app_glyph(exe: &str) -> u16 {
     }
 }
 
+/// Two places the pointer has been are as good as one: a hand is never quite still.
+fn near(a: (f32, f32), b: (f32, f32)) -> bool {
+    (a.0 - b.0).abs().max((a.1 - b.1).abs()) < 8.0
+}
+
 /// The place in `list` of the first of `ids` that is in it, or 0.
 fn first_present(list: &[Endpoint], ids: &[&str]) -> usize {
     ids.iter().filter(|id| !id.is_empty()).find_map(|id| list.iter().position(|e| e.id == *id)).unwrap_or(0)
+}
+
+/// How far something is moved, as the window writes it: "+3", "−2.5", or "0".
+fn signed(v: f32) -> String {
+    if v > 0.0 { format!("+{}", write_decimal(v)) } else { write_decimal(v).replace('-', "−") }
 }
 
 // Out of line: the split's searcher is sizeable and every device and cable name goes through here.
@@ -384,9 +420,14 @@ impl<H: Host> App<H> {
             recheck_at: None,
             cable_opened: false,
             cable_found: None,
+            heard_on: None,
             mouse: (-1.0, -1.0),
+            pointed: false,
             hover: Hit::None,
+            drawn: (Page::Voices, 0.0, 0.0),
+            scrolled: false,
             drag: None,
+            shifted: None,
             hits: Vec::new(),
             stops: Vec::new(),
             focus: Hit::None,
@@ -462,6 +503,13 @@ impl<H: Host> App<H> {
         self.output = first_present(&self.outputs, &[&self.settings.output, &open_out, &cable]);
     }
 
+    /// Where the voice goes instead of the cable, the only output programs can hear. None
+    /// while it goes there, and while there is no cable to miss.
+    fn aside(&self) -> Option<&Endpoint> {
+        let (play, _) = self.cable.as_ref()?;
+        self.outputs.get(self.output).filter(|out| out.id != play.id)
+    }
+
     /// Re-reads the endpoints, and opens the devices in use again if they are now others: the
     /// chosen one may have come back since, and the window must not show one while the voice
     /// comes from another.
@@ -505,11 +553,13 @@ impl<H: Host> App<H> {
     }
 
     /// A cable installed while Goby runs is picked up within two seconds: the voice goes
-    /// to it and it gets its Goby name, with no restart.
+    /// to it, unless another output was chosen, and it gets its Goby name, with no restart.
     fn look_for_cable(&mut self) {
         let Some((play, _)) = self.host.cable() else { return };
         self.refresh_devices();
-        if let Some(i) = self.outputs.iter().position(|e| e.id == play.id) {
+        if self.settings.output.is_empty()
+            && let Some(i) = self.outputs.iter().position(|e| e.id == play.id)
+        {
             self.output = i;
         }
         self.restart();
@@ -590,8 +640,7 @@ impl<H: Host> App<H> {
     }
 
     fn apply(&mut self) {
-        let s = &mut self.settings;
-        s.voice = voices::ALL[self.voice].id.to_string();
+        let s = &self.settings;
         self.host.voice(self.voice, s.semitones, s.volume);
         self.host.mic(s.mic_gain_db, s.gate.then_some(s.gate_db), s.dry_mix, s.enabled);
         self.dirty = true;
@@ -606,6 +655,7 @@ impl<H: Host> App<H> {
         // Release the devices before opening them again.
         self.host.stop();
         self.retry_at = None;
+        self.heard_on = None;
         let (Some(mic), Some(out)) = (self.inputs.get(self.input), self.outputs.get(self.output)) else {
             self.healthy = false;
             self.status = self.missing().into();
@@ -613,18 +663,24 @@ impl<H: Host> App<H> {
             return;
         };
         // A device opened in place of an unplugged one is not a choice: the setting keeps
-        // naming the one to go back to. Only a first run with nothing chosen adopts these.
+        // naming the one to go back to. Only a first run with nothing chosen adopts these, and
+        // of the outputs only the cable: until it is installed, any other just stands in.
+        let before = (self.settings.input.is_empty(), self.settings.output.is_empty());
         if self.settings.input.is_empty() {
             self.settings.input = mic.id.clone();
         }
-        if self.settings.output.is_empty() {
+        if self.settings.output.is_empty() && self.cable.as_ref().is_some_and(|(play, _)| play.id == out.id) {
             self.settings.output = out.id.clone();
         }
         let mut targets = vec![out.id.clone()];
-        if self.settings.monitor
-            && let Some(d) = self.host.default_device(false).filter(|d| d.id != out.id)
-        {
-            targets.push(d.id);
+        if self.settings.monitor {
+            // Windows' default output. Installing the cable can make that the cable itself, where
+            // nobody hears anything: then the output in use, or the first one that is not it.
+            let real = |e: &Endpoint| self.cable.as_ref().is_none_or(|(play, _)| play.id != e.id);
+            let default = self.host.default_device(false);
+            let on = default.iter().chain([out]).chain(&self.outputs).find(|e| real(e));
+            targets.extend(on.map(|e| e.id.clone()).filter(|id| *id != out.id));
+            self.heard_on = on.map(|e| short(&e.name).to_string());
         }
         match self.host.start(&mic.id, self.settings.exclusive, &targets) {
             Ok(()) => {
@@ -637,7 +693,10 @@ impl<H: Host> App<H> {
                 self.retry_at = Some(self.host.now() + Duration::from_secs(2));
             }
         }
-        self.save();
+        // Not every time: a device that will not open is tried again every two seconds.
+        if before != (self.settings.input.is_empty(), self.settings.output.is_empty()) {
+            self.save();
+        }
         self.dirty = true;
     }
 
@@ -654,8 +713,10 @@ impl<H: Host> App<H> {
 
     fn set_knob(&mut self, k: Knob, v: f32) {
         let (lo, hi, step, _) = k.range();
-        // Plus zero, as rounding a little below zero gives -0, and that would be shown and saved.
-        let v = clamp((v / step).round() * step, lo, hi) + 0.0;
+        // By how many steps make one rather than by the step: 0.05 is not exact, and 36 times it
+        // is 1.8000001. Plus zero, as rounding a little below zero gives -0. Either would be saved.
+        let per_one = (1.0 / step).round();
+        let v = clamp((v * per_one).round() / per_one, lo, hi) + 0.0;
         let s = &mut self.settings;
         match k {
             Knob::Tone => s.semitones = v,
@@ -670,8 +731,6 @@ impl<H: Host> App<H> {
     #[inline(never)]
     fn readout(&self, k: Knob) -> String {
         let v = self.knob(k);
-        let signed =
-            |v: f32| if v > 0.0 { format!("+{}", write_decimal(v)) } else { write_decimal(v).replace('-', "−") };
         match k {
             Knob::Tone => trf!("unit.semitones", &[("value", &signed(v))]),
             Knob::Volume | Knob::Mix => format!("{} %", write_decimal((v * 100.0).round())),
@@ -714,6 +773,16 @@ impl<H: Host> App<H> {
         if self.retry_at.is_some_and(|t| now >= t) {
             self.refresh_devices();
             self.restart();
+        }
+        if std::mem::take(&mut self.scrolled) && self.pointed {
+            self.hover_now();
+        }
+        if let Some((_, frames)) = &mut self.shifted {
+            *frames -= 1;
+            if *frames == 0 {
+                self.shifted = None;
+            }
+            self.dirty = true;
         }
         let s = &self.settings;
         let on = [s.enabled, s.gate, s.monitor, s.exclusive, s.tray, self.autostart, s.hotkeys, s.updates];

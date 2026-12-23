@@ -4,9 +4,16 @@
 use super::*;
 
 impl<H: Host> App<H> {
+    /// Where the menu of the row `hit` opens: under its text. The row the keyboard is on
+    /// may be scrolled out of view, and then its menu opens at the edge it is past.
+    fn under(&self, hit: Hit) -> Option<(f32, f32)> {
+        let (row, _) = self.stops.iter().find(|(_, h)| *h == hit)?;
+        Some((row.l + 52.0, clamp(row.b, self.lay.pane.t, self.lay.pane.b)))
+    }
+
     /// The "Add a program" menu: recent microphone users, plus "Other program…".
     fn app_popup(&self) -> Option<Popup> {
-        let row = self.hits.iter().find(|(_, h)| *h == Hit::AddApp).map(|(r, _)| *r)?;
+        let at = self.under(Hit::AddApp)?;
         let labels = self
             .mic_apps
             .iter()
@@ -18,14 +25,14 @@ impl<H: Host> App<H> {
             keys: self.mic_apps.iter().map(|a| a.exe.clone()).collect(),
             checked: None,
             browse: Some((tr!("programs.menu.other").into(), tr!("programs.menu.title").into())),
-            at: (row.l + 52.0, row.b),
+            at,
         })
     }
 
     /// The device menu under a picker card, keyed by endpoint id.
     fn device_popup(&mut self, pick: Pick) -> Option<Popup> {
         self.follow_devices();
-        let card = self.hits.iter().find(|(_, h)| *h == Hit::Pick(pick)).map(|(r, _)| *r)?;
+        let at = self.under(Hit::Pick(pick))?;
         let (items, selected) =
             if pick == Pick::Mic { (&self.inputs, self.input) } else { (&self.outputs, self.output) };
         Some(Popup {
@@ -34,7 +41,7 @@ impl<H: Host> App<H> {
             keys: items.iter().map(|e| e.id.clone()).collect(),
             checked: Some(selected),
             browse: None,
-            at: (card.l + 52.0, card.b),
+            at,
         })
     }
 
@@ -50,7 +57,7 @@ impl<H: Host> App<H> {
 
     /// The language menu: Auto, then every language.
     fn language_popup(&self) -> Option<Popup> {
-        let card = self.hits.iter().find(|(_, h)| *h == Hit::Pick(Pick::Lang)).map(|(r, _)| *r)?;
+        let at = self.under(Hit::Pick(Pick::Lang))?;
         let keys: Vec<String> =
             std::iter::once("auto").chain(lang::LANGUAGES.iter().map(|l| l.0)).map(String::from).collect();
         Some(Popup {
@@ -59,7 +66,7 @@ impl<H: Host> App<H> {
             checked: keys.iter().position(|k| *k == self.settings.lang),
             keys,
             browse: None,
-            at: (card.l + 52.0, card.b),
+            at,
         })
     }
 
@@ -99,6 +106,7 @@ impl<H: Host> App<H> {
                         Pick::Mic => (self.input, self.settings.input) = (i, key),
                         _ => (self.output, self.settings.output) = (i, key),
                     }
+                    self.save();
                     self.restart();
                 }
             }
@@ -127,7 +135,7 @@ impl<H: Host> App<H> {
     /// A press of the main button at `p`. A menu it opens comes back to be shown, and its
     /// answer goes to `menu_done`.
     pub fn down(&mut self, p: (f32, f32), double: bool) -> Option<Popup> {
-        self.mouse = p;
+        self.point(p);
         self.pointer_used();
         let popup = self.press(double);
         if popup.is_none() {
@@ -138,7 +146,25 @@ impl<H: Host> App<H> {
     }
 
     fn press(&mut self, double: bool) -> Option<Popup> {
+        // The second press of a double click must not go to the next row, which is there now.
+        if let Some((at, frames)) = &mut self.shifted
+            && near(*at, self.mouse)
+        {
+            *frames = SETTLE;
+            return None;
+        }
         let hit = self.hit_at(self.mouse);
+        if hit.shifts_rows() {
+            self.shifted = Some((self.mouse, SETTLE));
+        }
+        // Tab goes on from the control that was clicked, as anywhere in Windows.
+        let stop = match hit {
+            Hit::Tile(_) | Hit::Star(_) | Hit::Preset(_) | Hit::DropPreset(_) => Hit::Gallery,
+            hit => hit,
+        };
+        if self.stops.iter().any(|(_, h)| *h == stop) {
+            self.focus = stop;
+        }
         self.activate(hit, double)
     }
 
@@ -184,14 +210,22 @@ impl<H: Host> App<H> {
             Hit::AddApp => return self.app_popup(),
             Hit::About => self.host.open(Link::Author),
             Hit::Scrollbar(pane) => {
-                let at = match pane {
-                    Pane::Gallery => self.gallery_scroll.value,
-                    Pane::Settings => self.settings_scroll.value,
-                };
-                self.drag = Some(Drag { hit, from: (self.mouse.1, at) });
-                self.host.capture(true);
+                let y = self.mouse.1;
+                let (view, max, a) = self.scroller(pane);
+                let (top, long) = controls::thumb(view, a.value, max);
+                let from = (y, a.value);
+                if y < top || y >= top + long {
+                    // Beside the thumb: a page that way, less a row to read on from.
+                    let page = view.h() - TILE_H;
+                    a.target = clamp(a.target + if y < top { -page } else { page }, 0.0, max);
+                    self.dirty = true;
+                } else {
+                    self.drag = Some(Drag { hit, from });
+                    self.host.capture(true);
+                }
             }
             Hit::Nav(page) => self.go(page),
+            Hit::ChooseDevice => self.go(Page::Settings),
             Hit::Offer(i) => {
                 if let Some(app) = self.mic_apps.get(i) {
                     self.route(app.exe.clone());
@@ -310,6 +344,12 @@ impl<H: Host> App<H> {
         self.focus = next;
         self.keyboard = true;
         self.dirty = true;
+        // The gallery's ring is on its chosen tile, which the wheel may have taken out of view.
+        if next == Hit::Gallery
+            && let Some(n) = self.filtered().iter().position(|f| self.is_chosen(*f))
+        {
+            self.reveal_tile(n);
+        }
         // The rail is beside the pages, never scrolled; the rows of a page may be.
         let at = self.stops.iter().find(|(_, h)| *h == next).map(|(r, _)| *r);
         if let (Some(r), false) = (at, matches!(next, Hit::Nav(_))) {
@@ -336,30 +376,42 @@ impl<H: Host> App<H> {
         a.target = clamp(a.target + by, 0.0, self.settings_max);
     }
 
+    /// A pane that scrolls: where it is, how far it goes and where it has got to.
+    fn scroller(&mut self, pane: Pane) -> (R, f32, &mut Anim) {
+        match pane {
+            Pane::Gallery => (self.lay.gallery, self.gallery_max, &mut self.gallery_scroll),
+            Pane::Settings => (self.lay.pane, self.settings_max, &mut self.settings_scroll),
+        }
+    }
+
     /// The pointer moved to `p`.
     pub fn moved(&mut self, p: (f32, f32)) {
         if p != self.mouse {
             self.pointer_used();
         }
-        self.mouse = p;
+        self.point(p);
         match self.drag.as_ref().map(|d| (d.hit, d.from)) {
             Some((Hit::Slider(k), _)) => self.slider_from_x(k, self.mouse.0),
             Some((Hit::Scrollbar(pane), (y0, s0))) => {
-                let (view, max) = match pane {
-                    Pane::Gallery => (self.lay.gallery.h(), self.gallery_max),
-                    Pane::Settings => (self.lay.pane.h(), self.settings_max),
-                };
-                let content = view + max;
-                let to = clamp(s0 + (self.mouse.1 - y0) * content / view, 0.0, max);
-                let a = match pane {
-                    Pane::Gallery => &mut self.gallery_scroll,
-                    Pane::Settings => &mut self.settings_scroll,
-                };
+                let y = self.mouse.1;
+                let (view, max, a) = self.scroller(pane);
+                let content = view.h() + max;
+                let to = clamp(s0 + (y - y0) * content / view.h(), 0.0, max);
                 *a = Anim { value: to, target: to };
                 self.dirty = true;
             }
             _ => {}
         }
+        self.hover_now();
+    }
+
+    fn point(&mut self, p: (f32, f32)) {
+        self.mouse = p;
+        self.pointed = true;
+    }
+
+    /// Lights up what is under the pointer now, and only that.
+    pub(super) fn hover_now(&mut self) {
         let hover = self.hit_at(self.mouse);
         if hover != self.hover {
             self.hover = hover;
@@ -369,6 +421,7 @@ impl<H: Host> App<H> {
 
     /// The pointer left the window.
     pub fn left(&mut self) {
+        self.pointed = false;
         self.hover = Hit::None;
         self.dirty = true;
     }
@@ -384,18 +437,24 @@ impl<H: Host> App<H> {
 
     /// A right click stars or unstars the voice under it.
     pub fn right_click(&mut self, p: (f32, f32)) {
-        self.mouse = p;
+        self.point(p);
         if let Hit::Tile(i) | Hit::Star(i) = self.hit_at(self.mouse) {
             self.toggle_favorite(i);
         }
     }
 
+    /// Scrolls the settings or programs page down by so many of its cards.
+    fn scroll_page(&mut self, cards: f32) {
+        let a = &mut self.settings_scroll;
+        a.target = clamp(a.target + cards * 72.0, 0.0, self.settings_max);
+        self.dirty = true;
+    }
+
     /// The wheel turned by `notches` (positive away from the user) with the pointer at `p`.
     pub fn wheel(&mut self, p: (f32, f32), notches: f32) {
-        self.mouse = p;
+        self.point(p);
         if self.page != Page::Voices {
-            let a = &mut self.settings_scroll;
-            a.target = clamp(a.target - notches * 72.0, 0.0, self.settings_max);
+            self.scroll_page(-notches);
         } else if self.lay.tabs.has(self.mouse) {
             self.tab_scroll = clamp(self.tab_scroll - notches * 80.0, 0.0, self.tab_max);
         } else if self.lay.gallery.has(self.mouse) {
@@ -423,6 +482,11 @@ impl<H: Host> App<H> {
         }
         *a = Anim { value: to, target: to };
         self.dirty = true;
+        // The page sends its wheel here too, with the pointer where it was. A finger is not where
+        // it last tapped, and nothing is under a pointer then.
+        if !near(p, self.mouse) {
+            self.left();
+        }
         true
     }
 
@@ -447,8 +511,10 @@ impl<H: Host> App<H> {
         self.pointer_used();
     }
 
-    /// Arrow keys walk the gallery like a native grid view. Enter and Space press the control
-    /// the keyboard is on; a menu that press opens comes back to be shown.
+    /// Arrow keys walk the gallery like a native grid view, from the gallery's own focus or
+    /// from none, as a click on a tile leaves it, and scroll the other pages. Enter and
+    /// Space press the control the keyboard is on; a menu that press opens comes back to be
+    /// shown.
     pub fn key(&mut self, key: Key) -> KeyAction {
         if matches!(key, Key::Tab | Key::BackTab) {
             self.move_focus(key == Key::BackTab);
@@ -457,22 +523,30 @@ impl<H: Host> App<H> {
         if matches!(key, Key::Enter | Key::Space) && self.keyboard {
             return match self.focus {
                 Hit::None | Hit::Gallery | Hit::Slider(_) => KeyAction::Ignored,
-                hit => match self.activate(hit, false) {
-                    Some(menu) => KeyAction::Menu(menu),
-                    None => KeyAction::Handled,
-                },
+                hit => {
+                    let menu = self.activate(hit, false);
+                    // The next row is in this one's place now, and a key held down would press
+                    // that too: the focus goes to the page's own item, which does nothing here.
+                    if hit.shifts_rows() {
+                        self.focus = Hit::Nav(self.page);
+                    }
+                    menu.map_or(KeyAction::Handled, KeyAction::Menu)
+                }
             };
         }
-        // The arrows move a focused slider one step, and leave the gallery to its own focus.
+        // The arrows move a focused slider one step and Home and End all the way, and leave the
+        // gallery to its own focus.
         if let (true, Hit::Slider(k)) = (self.keyboard, self.focus) {
-            let (_, _, step, _) = k.range();
-            let by = match key {
-                Key::Right | Key::Up => Some(step),
-                Key::Left | Key::Down => Some(-step),
+            let (lo, hi, step, _) = k.range();
+            let to = match key {
+                Key::Right | Key::Up => Some(self.knob(k) + step),
+                Key::Left | Key::Down => Some(self.knob(k) - step),
+                Key::Home => Some(lo),
+                Key::End => Some(hi),
                 _ => None,
             };
-            if let Some(by) = by {
-                self.set_knob(k, self.knob(k) + by);
+            if let Some(to) = to {
+                self.set_knob(k, to);
                 self.save();
                 return KeyAction::Handled;
             }
@@ -483,12 +557,32 @@ impl<H: Host> App<H> {
                 self.go(Page::Voices);
                 return KeyAction::Handled;
             }
-            return KeyAction::Ignored;
-        }
-        // The chosen voice's star, as its tile's star button or a right click gives it.
-        if key == Key::Star {
-            self.toggle_favorite(self.voice);
+            let by = match key {
+                Key::Up => -1.0,
+                Key::Down => 1.0,
+                Key::Home => f32::NEG_INFINITY,
+                Key::End => f32::INFINITY,
+                _ => return KeyAction::Ignored,
+            };
+            if self.settings_max == 0.0 {
+                return KeyAction::Ignored;
+            }
+            self.scroll_page(by);
             return KeyAction::Handled;
+        }
+        // The star of the chosen tile: a catalog voice's goes on or off, and a saved voice leaves
+        // Favorites, as with its × button. It plays on, so it can be saved again.
+        if key == Key::Star {
+            match self.current() {
+                Fav::Preset(p) if self.shelf == Shelf::Favorites => self.drop_preset(p),
+                _ => self.toggle_favorite(self.voice),
+            }
+            return KeyAction::Handled;
+        }
+        // On another control the rest would pick a voice, and lose the pitch, out of sight. One
+        // that is gone, such as the save button once it is pressed, holds no key back.
+        if self.keyboard && self.focus != Hit::Gallery && self.stops.iter().any(|(_, h)| *h == self.focus) {
+            return KeyAction::Ignored;
         }
         let list = self.filtered();
         if list.is_empty() {
@@ -513,15 +607,19 @@ impl<H: Host> App<H> {
         if Some(next) != pos {
             self.choose(list[next], false);
         }
-        // Keep the selection in view.
-        let row = (next / self.lay.cols) as f32 * (TILE_H + TILE_GAP);
+        self.reveal_tile(next);
+        KeyAction::Handled
+    }
+
+    /// Scrolls the gallery until its tile `n` is in view.
+    fn reveal_tile(&mut self, n: usize) {
+        let row = (n / self.lay.cols) as f32 * (TILE_H + TILE_GAP);
         let a = &mut self.gallery_scroll;
         if row < a.target {
             a.target = row;
         } else if row + TILE_H > a.target + self.lay.gallery.h() {
             a.target = (row + TILE_H - self.lay.gallery.h()).min(self.gallery_max);
         }
-        KeyAction::Handled
     }
 
     pub fn hotkey(&mut self, action: Hotkey) {

@@ -30,6 +30,9 @@ impl<H: Host> App<H> {
         }
         self.draw_focus(g);
         self.draw_rail_tip(g);
+        let now = (self.page, self.gallery_scroll.value, self.settings_scroll.value);
+        let before = std::mem::replace(&mut self.drawn, now);
+        self.scrolled |= before.0 == now.0 && before != now;
     }
 
     pub(super) fn rail(&self) -> [(Page, R, u16, &'static str); 3] {
@@ -104,6 +107,18 @@ impl<H: Host> App<H> {
                 let (title, desc) = (tr!("programs.step3"), tr!("programs.step3.desc"));
                 self.row_card(g, &mut y, Hit::None, Icon::Step(3, false), title, desc);
             }
+            // The voice does not run at all.
+            Some((_, record)) if !self.healthy => {
+                let (name, status) = (short(&record.name).to_string(), self.status.clone());
+                self.row_card(g, &mut y, Hit::ChooseDevice, glyph::MIC, &name, &status);
+            }
+            // The cable is there and the voice goes elsewhere: say where, and lead to the choice.
+            Some((play, record)) if self.aside().is_some() => {
+                let out = self.aside().map_or("", |e| short(&e.name));
+                let desc = trf!("programs.cable.aside", &[("device", out), ("cable", short(&play.name))]);
+                let name = short(&record.name).to_string();
+                self.row_card(g, &mut y, Hit::ChooseDevice, glyph::SPEAKERS, &name, &desc);
+            }
             Some((_, record)) => {
                 let fresh =
                     self.cable_found.is_some_and(|t| self.host.now().saturating_sub(t) < Duration::from_secs(30));
@@ -123,6 +138,7 @@ impl<H: Host> App<H> {
             *y += 28.0;
         };
         section(g, &mut y, tr!("programs.chosen"));
+        let silent = self.cable.is_some() && !self.healthy || self.aside().is_some();
         for i in 0..self.settings.routed.len() {
             let exe = self.settings.routed[i].clone();
             let talking = self.app_live.get(i).copied().unwrap_or(false);
@@ -131,6 +147,7 @@ impl<H: Host> App<H> {
                 // Recording, but from a real mic: it chose one in its own settings, and only
                 // switching that to Default lets Windows hand it Goby.
                 (_, false, Some(mic)) => trf!("programs.elsewhere", &[("mic", &mic)]),
+                _ if silent => tr!("programs.aside").into(),
                 (_, true, _) => tr!("programs.live").into(),
                 (AppState::OnGoby, ..) => tr!("programs.on").into(),
                 (AppState::Waiting, ..) => tr!("programs.waiting").into(),
@@ -182,7 +199,11 @@ impl<H: Host> App<H> {
         let text_w = s.w() - 48.0 - 72.0;
         let hear = tr!("quick.hear");
         g.text(hear, Font::Body, R::new(s.l + 48.0, s.t + 20.0, text_w, 22.0), Align::Start, th.text());
-        let mon = tr!("quick.hear.desc");
+        let mon = match &self.heard_on {
+            Some(output) => output,
+            None if self.settings.monitor && self.healthy => tr!("quick.hear.nowhere"),
+            None => tr!("quick.hear.desc"),
+        };
         g.text(mon, Font::Caption, R::new(s.l + 48.0, s.t + 42.0, text_w, 18.0), Align::Start, th.text_secondary());
         self.toggle(g, s.r - 60.0, s.t + 32.0, Switch::Monitor);
         self.hits.push((s.inset(4.0), Hit::Toggle(Switch::Monitor)));
@@ -221,15 +242,20 @@ impl<H: Host> App<H> {
             th.text(),
         );
         // With nobody listening the voice goes nowhere; say so where it is seen.
-        let unheard = self.healthy && (self.cable.is_none() || self.settings.routed.is_empty());
+        let unheard = if self.cable.is_none() {
+            Some((tr!("scope.no_cable"), Hit::Nav(Page::Programs)))
+        } else if self.settings.routed.is_empty() {
+            Some((tr!("scope.nobody"), Hit::Nav(Page::Programs)))
+        } else if self.aside().is_some() {
+            Some((tr!("scope.aside"), Hit::ChooseDevice))
+        } else {
+            None
+        }
+        .filter(|_| self.healthy);
         let (line, color) = if !self.healthy {
             (self.status.clone(), argb(if th.dark { 0xFFFF99A4 } else { 0xFFC42B1C }))
-        } else if self.cable.is_none() {
-            let none = tr!("scope.no_cable");
-            (none.into(), th.accent())
-        } else if self.settings.routed.is_empty() {
-            let none = tr!("scope.nobody");
-            (none.into(), th.accent())
+        } else if let Some((why, _)) = unheard {
+            (why.into(), th.accent())
         } else if !self.settings.enabled {
             let off = tr!("scope.off");
             (off.into(), th.text_secondary())
@@ -237,12 +263,21 @@ impl<H: Host> App<H> {
             let ms = write_decimal(self.latency.round());
             (trf!("scope.latency", &[("category", def.category.name()), ("ms", &ms)]), th.text_secondary())
         };
-        let line_r = R::new(r.l + 20.0, r.t + 40.0, text_w(420.0), 18.0);
-        g.text(&line, Font::Caption, line_r, Align::Start, color);
-        if unheard {
+        // What is wrong with a device ends in what to do about it, so it gets all the room there
+        // is, and a second line when that is not enough.
+        let line_r = R::new(r.l + 20.0, r.t + 40.0, text_w(if self.healthy { 420.0 } else { r.w() }), 18.0);
+        let (line, more) = if self.healthy { (&line[..], "") } else { break_line(g, &line, Font::Caption, line_r.w()) };
+        g.text(line, Font::Caption, line_r, Align::Start, color);
+        if !more.is_empty() {
+            let below = R { t: line_r.t + 16.0, b: line_r.b + 16.0, ..line_r };
+            g.text(more, Font::Caption, below, Align::Start, color);
+        }
+        if let Some((_, to)) = unheard {
             // Not a stop for Tab: the rail's own item goes to the same page, and with one
             // control listed twice Tab would go back to the first and round again.
-            self.hits.push((line_r, Hit::Nav(Page::Programs)));
+            self.hits.push((line_r, to));
+        } else if !self.healthy {
+            self.hits.push((line_r, Hit::ChooseDevice));
         }
 
         match aside {
@@ -270,7 +305,8 @@ impl<H: Host> App<H> {
         self.hits.push((effect, Hit::Toggle(Switch::Effect)));
         self.stops.push((effect, Hit::Toggle(Switch::Effect)));
 
-        let area = R::new(r.l + 20.0, r.t + 64.0, r.w() - 40.0, r.h() - 76.0);
+        let top = r.t + if more.is_empty() { 64.0 } else { 80.0 };
+        let area = R { l: r.l + 20.0, t: top, r: r.r - 20.0, b: r.b - 12.0 };
         g.line(&trace(&self.raw, area), th.text_tertiary(), 1.2);
         g.line(&trace(&self.voiced, area), th.accent(), 2.0);
     }
@@ -326,7 +362,10 @@ impl<H: Host> App<H> {
         self.gallery_scroll.target = self.gallery_scroll.target.min(self.gallery_max);
         let scroll = self.gallery_scroll.value.min(self.gallery_max);
 
-        let mut ring = None;
+        // The keyboard's ring goes round the chosen tile, or round them all when it is on another
+        // shelf: the first arrow then picks the first of these.
+        let focused = self.keyboard && self.focus == Hit::Gallery;
+        let mut ring = (focused && !list.iter().any(|f| self.is_chosen(*f))).then_some(self.lay.gallery);
         g.clip(self.lay.gallery);
         if !list.is_empty() {
             self.stops.push((self.lay.gallery, Hit::Gallery));
@@ -351,7 +390,7 @@ impl<H: Host> App<H> {
             g.fill(r, 4.0, if hovered { th.control_hover() } else { th.card() });
             if selected {
                 g.stroke(r, 4.0, th.accent(), 2.0);
-                if self.keyboard && self.focus == Hit::Gallery {
+                if focused {
                     ring = Some(r);
                 }
             } else {
@@ -364,24 +403,6 @@ impl<H: Host> App<H> {
             let pts: Vec<(f32, f32)> =
                 wave.iter().enumerate().map(|(k, s)| (gl + gw * k as f32 / last, gy - s * 11.0)).collect();
             g.line(&pts, if selected { th.accent() } else { th.text_secondary() }, 1.4);
-            // A saved voice puts what it changed on a line of its own, so the name and
-            // the tweaks both fit however narrow the tile is.
-            let tweaks = match f {
-                Fav::Preset(p) => self.settings.presets.get(p).map(library::preset_tweaks),
-                Fav::Voice(_) => None,
-            };
-            let width = r.w() - 28.0 - 24.0;
-            if let Some(tweaks) = tweaks.filter(|t| !t.is_empty()) {
-                let name = voices::ALL[self.voice_of(f)].name();
-                g.text(name, Font::Body, R::new(r.l + 14.0, r.t + 38.0, width, 20.0), Align::Start, th.text());
-                let second = R::new(r.l + 14.0, r.t + 55.0, width, 16.0);
-                g.text(&tweaks, Font::Caption, second, Align::Start, th.text_secondary());
-            } else {
-                let name = R::new(r.l + 14.0, r.t + 44.0, width, 22.0);
-                g.text(&self.label(f), Font::Body, name, Align::Start, th.text());
-            }
-            let visible = R { l: r.l, t: r.t.max(self.lay.gallery.t), r: r.r, b: r.b.min(self.lay.gallery.b) };
-            self.hits.push((visible, hit));
             // A voice has a star: filled for a favourite, an outline offering to make it one.
             // A saved voice is always a favourite; on hover its corner deletes it.
             let button = R::new(r.r - 34.0, r.b - 34.0, 28.0, 28.0);
@@ -393,6 +414,24 @@ impl<H: Host> App<H> {
                 Fav::Preset(_) => Some((glyph::STAR_FILLED, th.accent())),
                 Fav::Voice(_) => None,
             };
+            // A saved voice puts what it changed on a line of its own, so the name and
+            // the tweaks both fit however narrow the tile is.
+            let tweaks = match f {
+                Fav::Preset(p) => self.settings.presets.get(p).map(library::preset_tweaks),
+                Fav::Voice(_) => None,
+            };
+            let width = r.w() - 28.0 - if shown.is_some() { 24.0 } else { 0.0 };
+            if let Some(tweaks) = tweaks.filter(|t| !t.is_empty()) {
+                let name = voices::ALL[self.voice_of(f)].name();
+                g.text(name, Font::Body, R::new(r.l + 14.0, r.t + 38.0, width, 20.0), Align::Start, th.text());
+                let second = R::new(r.l + 14.0, r.t + 55.0, width, 16.0);
+                g.text(&tweaks, Font::Caption, second, Align::Start, th.text_secondary());
+            } else {
+                let name = R::new(r.l + 14.0, r.t + 44.0, width, 22.0);
+                g.text(&self.label(f), Font::Body, name, Align::Start, th.text());
+            }
+            let visible = R { l: r.l, t: r.t.max(self.lay.gallery.t), r: r.r, b: r.b.min(self.lay.gallery.b) };
+            self.hits.push((visible, hit));
             if let Some((icon, color)) = shown {
                 if on_button {
                     g.fill(button, 4.0, th.control_hover());
@@ -411,7 +450,7 @@ impl<H: Host> App<H> {
             g.text(second, Font::Body, R::new(l, t + 26.0, w, 22.0), Align::Start, th.text_secondary());
         }
         g.unclip();
-        // Around the tile, so it needs room past the gallery's own edge.
+        // Around the tile or the pane, so it needs room past the gallery's own edge.
         if let Some(r) = ring {
             g.clip(self.lay.gallery.inset(-controls::RING));
             self.focus_ring(g, r, 4.0);
@@ -449,6 +488,8 @@ impl<H: Host> App<H> {
             let fast = tr!("settings.exclusive");
             let mode = match (self.settings.exclusive, self.host.exclusive()) {
                 (true, true) => tr!("settings.exclusive.on"),
+                // Without a running voice the microphone was not asked, or did not answer.
+                (true, false) if !self.healthy => tr!("settings.exclusive.on"),
                 (true, false) => tr!("settings.exclusive.refused"),
                 _ => tr!("settings.exclusive.off"),
             };
@@ -513,4 +554,14 @@ impl<H: Host> App<H> {
         self.row_card(g, y, hit, glyph::UPDATE, &title, desc);
         *y += 20.0;
     }
+}
+
+/// `text` cut in two before the first word that does not fit into `w`; all of it, and nothing,
+/// when every word does.
+fn break_line<'a>(g: &dyn Canvas, text: &'a str, f: Font, w: f32) -> (&'a str, &'a str) {
+    if g.measure(text, f) <= w {
+        return (text, "");
+    }
+    let fits = text.match_indices(' ').take_while(|(at, _)| g.measure(&text[..*at], f) <= w).last();
+    fits.map_or((text, ""), |(at, _)| (&text[..at], &text[at + 1..]))
 }
