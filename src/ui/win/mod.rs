@@ -581,8 +581,7 @@ pub fn run(hidden: bool) -> Result<()> {
                 return Ok(());
             }
             if let Ok(hwnd) = FindWindowW(w!("GobyWindow"), PCWSTR::null()) {
-                let _ = ShowWindow(hwnd, SW_RESTORE);
-                let _ = SetForegroundWindow(hwnd);
+                tray::show_running(hwnd);
             }
             return Ok(());
         }

@@ -85,6 +85,16 @@ pub fn remove(hwnd: HWND) {
     }
 }
 
+/// Asks a Goby that is already running to show its window, as a click on its icon does. It
+/// knows best how: a maximised window restored from here would shrink.
+pub fn show_running(hwnd: HWND) {
+    unsafe {
+        // The start that led here may take the foreground; let the running one take it instead.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let _ = PostMessageW(Some(hwnd), WM_TRAY, WPARAM(0), LPARAM(SELECT as isize));
+    }
+}
+
 /// The icon's event, from the `lParam` of a [`WM_TRAY`] message.
 pub fn event(lp: LPARAM) -> u32 {
     (lp.0 & 0xffff) as u32
