@@ -4,9 +4,16 @@
 use super::*;
 
 impl<H: Host> App<H> {
+    /// Where the menu of the row `hit` opens: under its text. The row the keyboard is on
+    /// may be scrolled out of view, and then its menu opens at the edge it is past.
+    fn under(&self, hit: Hit) -> Option<(f32, f32)> {
+        let (row, _) = self.stops.iter().find(|(_, h)| *h == hit)?;
+        Some((row.l + 52.0, clamp(row.b, self.lay.pane.t, self.lay.pane.b)))
+    }
+
     /// The "Add a program" menu: recent microphone users, plus "Other program…".
     fn app_popup(&self) -> Option<Popup> {
-        let row = self.hits.iter().find(|(_, h)| *h == Hit::AddApp).map(|(r, _)| *r)?;
+        let at = self.under(Hit::AddApp)?;
         let labels = self
             .mic_apps
             .iter()
@@ -18,14 +25,14 @@ impl<H: Host> App<H> {
             keys: self.mic_apps.iter().map(|a| a.exe.clone()).collect(),
             checked: None,
             browse: Some((tr!("programs.menu.other").into(), tr!("programs.menu.title").into())),
-            at: (row.l + 52.0, row.b),
+            at,
         })
     }
 
     /// The device menu under a picker card, keyed by endpoint id.
     fn device_popup(&mut self, pick: Pick) -> Option<Popup> {
         self.follow_devices();
-        let card = self.hits.iter().find(|(_, h)| *h == Hit::Pick(pick)).map(|(r, _)| *r)?;
+        let at = self.under(Hit::Pick(pick))?;
         let (items, selected) =
             if pick == Pick::Mic { (&self.inputs, self.input) } else { (&self.outputs, self.output) };
         Some(Popup {
@@ -34,7 +41,7 @@ impl<H: Host> App<H> {
             keys: items.iter().map(|e| e.id.clone()).collect(),
             checked: Some(selected),
             browse: None,
-            at: (card.l + 52.0, card.b),
+            at,
         })
     }
 
@@ -50,7 +57,7 @@ impl<H: Host> App<H> {
 
     /// The language menu: Auto, then every language.
     fn language_popup(&self) -> Option<Popup> {
-        let card = self.hits.iter().find(|(_, h)| *h == Hit::Pick(Pick::Lang)).map(|(r, _)| *r)?;
+        let at = self.under(Hit::Pick(Pick::Lang))?;
         let keys: Vec<String> =
             std::iter::once("auto").chain(lang::LANGUAGES.iter().map(|l| l.0)).map(String::from).collect();
         Some(Popup {
@@ -59,7 +66,7 @@ impl<H: Host> App<H> {
             checked: keys.iter().position(|k| *k == self.settings.lang),
             keys,
             browse: None,
-            at: (card.l + 52.0, card.b),
+            at,
         })
     }
 

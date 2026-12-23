@@ -1128,3 +1128,20 @@ fn trying_a_device_again_writes_no_settings() {
     app.menu_done(Some(Pick::Mic), Some("webcam".into()));
     assert!(app.host.saves.get() > saves);
 }
+
+#[test]
+fn enter_opens_the_menu_of_a_focused_row_that_is_out_of_view() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    open(&mut app, Page::Settings);
+    let pane = app.lay.pane;
+    // Before a frame has scrolled the row in, and after the wheel has scrolled one out.
+    tab_to(&mut app, Hit::Pick(Pick::Lang));
+    let KeyAction::Menu(menu) = app.key(Key::Enter) else { panic!("Enter right after Tab did nothing") };
+    assert_eq!(menu.at.1, pane.b, "at the edge the row comes in from");
+    tab_to(&mut app, Hit::Pick(Pick::Mic));
+    app.wheel((pane.l + 5.0, pane.t + 5.0), -20.0);
+    app.tick();
+    app.draw(&Record::default());
+    let KeyAction::Menu(menu) = app.key(Key::Enter) else { panic!("Enter after the wheel did nothing") };
+    assert_eq!(menu.at.1, pane.t, "at the edge the row went out by");
+}
