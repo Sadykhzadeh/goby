@@ -195,11 +195,6 @@ pub extern "C" fn ui_right(x: f32, y: f32) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn ui_wheel(x: f32, y: f32, notches: f32) {
-    app().wheel((x, y), notches);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn ui_drag_scroll(x: f32, y: f32, dy: f32) -> bool {
     app().drag_scroll((x, y), dy)
 }
