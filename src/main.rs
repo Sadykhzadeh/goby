@@ -17,6 +17,7 @@ mod policy;
 mod reach;
 mod recent;
 mod settings;
+mod startup;
 mod theme;
 mod tray;
 mod ui;
@@ -107,12 +108,17 @@ fn run() -> windows::core::Result<()> {
         // Silent install for scripts and package managers; with `--run`, as an update does
         // it, the installed copy starts afterwards.
         ["--install", rest @ ..] => {
-            let Ok(exe) = install::install(rest.contains(&"--desktop")) else {
-                std::process::exit(1);
-            };
-            if rest.contains(&"--run") {
+            let installed = install::install(rest.contains(&"--desktop"));
+            // The running Goby was closed for this. When the copy failed, the version put back
+            // starts instead, rather than an update leaving no Goby running.
+            if rest.contains(&"--run")
+                && let Some(exe) = install::installed_exe()
+            {
                 let exe = windows::core::HSTRING::from(exe);
                 install::launch(&exe, "", None, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL);
+            }
+            if installed.is_err() {
+                std::process::exit(1);
             }
             Ok(())
         }
@@ -122,8 +128,6 @@ fn run() -> windows::core::Result<()> {
         }
         // Debug builds and `--portable` skip the setup question.
         rest if cfg!(debug_assertions) || rest.contains(&"--portable") || install::is_installed_copy() => {
-            install::tidy();
-            update::tidy();
             ui::run(rest.contains(&"--tray"))
         }
         _ => match install::ask() {

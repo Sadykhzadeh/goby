@@ -235,6 +235,21 @@ const TEXTS: &[(&str, &str, &str)] = &[
         "Микрофон не разрешён, так что пока слушать нечего.",
     ),
     ("js.nomic", "No microphone was found on this device.", "На этом устройстве нет микрофона."),
+    (
+        "js.busy",
+        "The microphone did not open. Close other programs that may be using it and try again.",
+        "Микрофон не открылся. Закройте другие программы, которые могут его занимать, и попробуйте снова.",
+    ),
+    (
+        "js.lost",
+        "The microphone went away: it was unplugged, or its permission was taken back.",
+        "Микрофон пропал: его отключили или отозвали разрешение.",
+    ),
+    (
+        "js.stopped",
+        "The voices stopped working. Press the button to start them again.",
+        "Голоса перестали работать. Нажмите кнопку, чтобы запустить их снова.",
+    ),
     ("js.failed", "The voices could not start here: ", "Голоса не удалось запустить: "),
     ("js.loadfail", "The voices could not load here: ", "Голоса не удалось загрузить: "),
     // Setup.
@@ -429,6 +444,7 @@ const PAGE: &str = r##"<!doctype html>
     <div class="bar"><img src="{{root}}images/logo.svg" alt="" width="16" height="16"><span>Goby</span></div>
     <img class="shot" src="{{root}}images/window.webp" width="1000" height="680" loading="lazy" decoding="async" alt="{{live.shot}}">
     <div class="menu" id="menu" role="menu" hidden></div>
+    <p class="said" id="said" aria-live="polite"></p>
   </div>
   </section>
 

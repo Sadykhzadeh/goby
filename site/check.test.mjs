@@ -3,12 +3,12 @@
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
-import { anchorsOf, cargoCommandsIn, checkMarkdown, checkSite, linksIn, namesIn, parse, proseLines, repoPathsIn, slug } from "./check.mjs";
+import { anchorsOf, cargoCommandsIn, checkLanguages, checkMarkdown, checkSite, linksIn, namesIn, parse, parseLang, proseLines, repoPathsIn, slug } from "./check.mjs";
 
 const page = ({ lang = "en", body = "", head = "" } = {}) => {
   const root = lang === "ru" ? "../" : "";
@@ -346,74 +346,233 @@ test("a sample that never answers is given up on, and the next press asks again"
   assert.equal(fetches.length, 2, "the next press asks for the sample again");
 });
 
+// Starts live.js on stand-ins for the browser's audio, and gives back what it returns, the
+// microphone's track, the worklet's node, and what the page was told of an end.
+async function startLive({ sample = null } = {}) {
+  const source = readFileSync(join(docs, "live.js"), "utf8")
+    .replace(/^export /gm, "")
+    .replaceAll("import.meta.url", '"https://goby.azer.one/live.js"');
+  const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {} };
+  const audioNode = () => ({ connect: to => to, start() {}, gain: param });
+  const audio = {
+    audioWorklet: { addModule: async () => {} },
+    resume: async () => {},
+    close: async () => {},
+    createMediaStreamSource: audioNode,
+    createBufferSource: audioNode,
+    createGain: audioNode,
+    createAnalyser: audioNode,
+  };
+  const track = { stop: () => (track.stopped = true), getSettings: () => ({}) };
+  const ended = [];
+  let node;
+  const ctx = {
+    AudioWorkletNode: class {
+      constructor() {
+        node = Object.assign(this, audioNode(), { port: { postMessage() {} } });
+        setImmediate(() => this.port.onmessage({ data: { ready: true } }));
+      }
+    },
+    navigator: { mediaDevices: { getUserMedia: async () => ({ getAudioTracks: () => [track], getTracks: () => [track] }) } },
+    setTimeout: () => 0,
+    URL,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(source, ctx, { filename: "live.js" });
+  const live = await ctx.start(audio, new ArrayBuffer(0), sample, why => ended.push(why));
+  return { live, track, node, ended };
+}
+
+test("a microphone that goes away under the voice is reported", async () => {
+  const { live, track, ended } = await startLive();
+  assert.deepEqual(ended, []);
+  track.onended();
+  assert.deepEqual(ended, ["lost"]);
+  live.stop();
+  assert.equal(track.stopped, true);
+});
+
+test("a worklet that fails while it plays is reported, for a sample too", async () => {
+  for (const sample of [null, {}]) {
+    const { node, ended } = await startLive({ sample });
+    node.onprocessorerror();
+    assert.deepEqual(ended, ["stopped"]);
+  }
+});
+
+// Builds the audio thread's side on a stand-in for goby.wasm that doubles every sample, and
+// gives back its processor and what it told the page.
+function startWorklet({ broken = false } = {}) {
+  const posted = [];
+  const wasm = { memory: { buffer: new ArrayBuffer(8192) }, calls: [] };
+  const block = () => new Float32Array(wasm.memory.buffer, 64, 1024);
+  const exports = {
+    memory: wasm.memory,
+    init: rate => (wasm.calls.push(["init", rate]), 64),
+    process: n => block().subarray(0, n).forEach((v, i, all) => (all[i] = v * 2)),
+    delay: () => 226,
+    set_voice: (...args) => wasm.calls.push(["set_voice", ...args]),
+    set_mic: (...args) => wasm.calls.push(["set_mic", ...args]),
+  };
+  let Processor;
+  const ctx = {
+    AudioWorkletProcessor: class {
+      port = { postMessage: data => posted.push({ ...data }) };
+    },
+    registerProcessor: (_, given) => (Processor = given),
+    sampleRate: 44100,
+    WebAssembly: {
+      Module: class {
+        static imports = () => [{ module: "env", name: "fill" }];
+        constructor() {
+          if (broken) throw new Error("not a wasm");
+        }
+      },
+      Instance: class {
+        exports = exports;
+      },
+    },
+    Float32Array,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(readFileSync(join(docs, "worklet.js"), "utf8"), ctx, { filename: "worklet.js" });
+  const worklet = new Processor({ processorOptions: { bytes: new ArrayBuffer(0) } });
+  // One quantum of `level` in, or of a source that has ended, and what comes out of two channels.
+  const run = level => {
+    const out = [new Float32Array(128).fill(9), new Float32Array(128).fill(9)];
+    const input = level === undefined ? [] : [new Float32Array(128).fill(level)];
+    return { goes: worklet.process([input], [out]), heard: out.map(channel => [...new Set(channel)]) };
+  };
+  return { worklet, wasm, posted, run };
+}
+
+test("the worklet runs the voice from the microphone to both ears", () => {
+  const { worklet, wasm, posted, run } = startWorklet();
+  assert.deepEqual(wasm.calls, [["init", 44100]]);
+  assert.deepEqual(posted, [{ ready: true }]);
+  worklet.port.onmessage({ data: { voice: 3, tone: -2, volume: 0.5, gain: 6, gate: NaN, mix: 0.25, enabled: 0 } });
+  assert.deepEqual(wasm.calls.slice(1), [["set_voice", 3, -2, 0.5], ["set_mic", 6, NaN, 0.25, 0]]);
+  assert.deepEqual(run(0.25), { goes: true, heard: [[0.5], [0.5]] });
+  // The wasm's memory grew, which leaves every view of it empty.
+  wasm.memory.buffer = structuredClone(wasm.memory.buffer, { transfer: [wasm.memory.buffer] });
+  assert.deepEqual(run(0.125).heard, [[0.25], [0.25]]);
+  assert.deepEqual(run().heard, [[0], [0]], "the last block goes on after the microphone ended");
+  for (let i = 3; i < 64; i++) run(0);
+  assert.deepEqual(posted.slice(1), [{ delay: 226 }], "the page is told how far the voice runs behind");
+});
+
+test("a worklet that cannot run the wasm says so and stops", () => {
+  const { posted, run } = startWorklet({ broken: true });
+  assert.deepEqual(posted, [{ error: "not a wasm" }]);
+  assert.equal(run(0.5).goes, false);
+});
+
 // Opens the window with a stand-in for goby.wasm whose exports note their calls, and gives back
-// the canvas's listeners. `answers` says what an export returns.
-async function openWindow(answers = {}) {
+// the canvas's listeners. `answers` says what an export returns. `fire` sends an event and says
+// which calls it made and whether the page was kept from acting on it.
+// `audio` stands in for live.js, whose start gives back what it returns; `screen` for the
+// browser's own values.
+async function openWindow(answers = {}, audio, screen = {}) {
   const source = readFileSync(join(docs, "window.js"), "utf8")
     .replace(/^export /gm, "")
+    .replace('import("./live.js")', "liveModule")
     .replaceAll("import.meta.url", '"https://goby.azer.one/window.js"');
   const calls = [];
+  let imports;
   const element = () => {
     const listeners = {};
+    const children = [];
     return {
       listeners,
+      children,
+      get firstChild() {
+        return children[0];
+      },
+      focus() {
+        document.activeElement = this;
+      },
+      setPointerCapture() {},
       style: {},
       hidden: true,
       disabled: false,
       clientWidth: 1000,
       clientHeight: 680,
-      children: [],
       classList: { toggle() {} },
       setAttribute() {},
       addEventListener: (type, fn) => (listeners[type] ??= []).push(fn),
-      append() {},
+      append: child => children.push(child),
       contains: () => false,
       getContext: () => ({}),
       querySelector: () => ({ replaceWith() {} }),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000 }),
     };
   };
-  const elements = { texts: { textContent: "{}" } };
+  const elements = { texts: { textContent: readFileSync(join(docs, "index.html"), "utf8").match(/id="texts">([\s\S]*?)<\/script>/)[1] } };
   const canvas = element();
   const document = {
     ...element(),
     documentElement: { lang: "en" },
     getElementById: id => (elements[id] ??= element()),
-    createElement: () => canvas,
+    createElement: tag => (tag === "canvas" ? canvas : element()),
     activeElement: canvas,
   };
   const memory = { buffer: new ArrayBuffer(4096) };
   const exports = new Proxy({ memory }, {
     get: (known, name) => known[name] ?? ((...args) => {
       calls.push([name, ...args]);
-      return answers[name] ?? 0;
+      const answer = answers[name] ?? 0;
+      return typeof answer === "function" ? answer(...args) : answer;
     }),
   });
   const ctx = {
     document,
-    WebAssembly: { instantiate: () => Promise.resolve({ instance: { exports } }) },
+    WebAssembly: { instantiate: (_, given) => ((imports = given), Promise.resolve({ instance: { exports } })) },
     ResizeObserver: class { observe() {} },
     matchMedia: () => ({ matches: false }),
     requestAnimationFrame() {},
     fetch: () => Promise.resolve({ ok: false, status: 404 }),
     visualViewport: undefined,
     devicePixelRatio: 1,
+    liveModule: { start: audio },
+    AudioWorkletNode: class {},
+    AudioContext: class { close() {} },
+    navigator: { mediaDevices: { getUserMedia() {} } },
     AbortSignal,
     URL,
     TextDecoder,
     TextEncoder,
     console,
+    ...screen,
   };
+  ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(source, ctx, { filename: "window.js" });
   await vm.runInContext("open(new ArrayBuffer(0))", ctx);
-  const press = (key, modifiers = {}) => {
-    const e = { key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...modifiers, prevented: false };
-    e.preventDefault = () => (e.prevented = true);
+  const fire = (target, type, event = {}) => {
+    let prevented = false;
     calls.length = 0;
-    for (const fn of canvas.listeners.keydown) fn(e);
-    return { key: calls.find(c => c[0] === "ui_key")?.[1], prevented: e.prevented };
+    for (const fn of target.listeners[type]) fn({ ...event, preventDefault: () => (prevented = true) });
+    return { calls: [...calls], made: name => calls.filter(c => c[0] === name).map(c => c.slice(1)), prevented };
   };
-  return { calls, canvas, document, press };
+  const press = (key, modifiers = {}) => {
+    const e = { key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...modifiers };
+    const { made, prevented } = fire(canvas, "keydown", e);
+    return { key: made("ui_key")[0]?.[0], prevented };
+  };
+  // Opens a menu as the wasm does, and gives back its element.
+  const menu = (labels, checked) => {
+    const { written } = new TextEncoder().encodeInto(labels.join("\n"), new Uint8Array(memory.buffer));
+    imports.env.menu(0, written, checked, 0, 0);
+    return elements.menu;
+  };
+  // Has the wasm say these lines the next time it is asked for them.
+  const tells = lines => {
+    answers.ui_tell = () => {
+      const { written } = new TextEncoder().encodeInto(lines.join("\n"), new Uint8Array(memory.buffer));
+      imports.env.tell(0, written);
+    };
+  };
+  return { calls, canvas, ctx, document, elements, fire, menu, press, tells };
 }
 
 test("the window's keys are numbered alike in window.js and in the wasm", async () => {
@@ -429,6 +588,18 @@ test("the window's keys are numbered alike in window.js and in the wasm", async 
   for (const [name, args] of Object.entries(pressed)) {
     assert.deepEqual(press(...args), { key: list.indexOf(name), prevented: true }, name);
   }
+});
+
+test("S stars a voice on a Russian keyboard too, and stays a letter where Latin ones moved", async () => {
+  const { press } = await openWindow({ ui_key: 1 });
+  const star = press("s", { code: "KeyS" }).key;
+  assert.equal(press("S", { code: "KeyS", shiftKey: true }).key, star);
+  assert.equal(press("ы", { code: "KeyS" }).key, star);
+  assert.equal(press("і", { code: "KeyS" }).key, star, "a Ukrainian keyboard");
+  assert.equal(press("ф", { code: "KeyA" }).key, undefined);
+  // Dvorak: O is where S is on the others, and S where the semicolon is.
+  assert.equal(press("o", { code: "KeyS" }).key, undefined);
+  assert.equal(press("s", { code: "Semicolon" }).key, star);
 });
 
 test("a key the window has no use for goes on to the page", async () => {
@@ -448,6 +619,160 @@ test("a browser shortcut with Ctrl, Alt or Cmd is not taken for a key of the win
   }
 });
 
+test("a held key presses once, and only arrows and Tab go on", async () => {
+  const { press, document, fire } = await openWindow({ ui_key: 1, ui_hotkey: 1 });
+  for (const key of ["Enter", " ", "s"]) {
+    assert.notEqual(press(key).key, undefined, key);
+    assert.deepEqual(press(key, { repeat: true }), { key: undefined, prevented: true }, `${key} held`);
+  }
+  for (const key of ["ArrowRight", "ArrowDown", "Tab"]) {
+    const first = press(key);
+    assert.deepEqual(press(key, { repeat: true }), first, `${key} held`);
+  }
+  const toggle = { key: "g", code: "KeyG", ctrlKey: true, altKey: true };
+  assert.deepEqual(fire(document, "keydown", toggle).made("ui_hotkey"), [[0]]);
+  const held = fire(document, "keydown", { ...toggle, repeat: true });
+  assert.deepEqual(held.made("ui_hotkey"), []);
+  assert.equal(held.prevented, true);
+  // Enter opened the menu, which has the focus now, and is still down.
+  assert.equal(fire(document.getElementById("menu"), "keydown", { key: "Enter", repeat: true }).prevented, true);
+});
+
+test("a held key the window had no use for scrolls the page all the way", async () => {
+  const { press } = await openWindow({ ui_key: 0 });
+  assert.equal(press(" ").prevented, false);
+  assert.equal(press(" ", { repeat: true }).prevented, false);
+});
+
+test("a menu starts on the chosen item, and Home, End and the arrows move in it", async () => {
+  const { document, fire, menu } = await openWindow();
+  const el = menu(["Microphone", "Headset", "Webcam"], 1);
+  const at = () => el.children.indexOf(document.activeElement);
+  assert.equal(at(), 1);
+  for (const [key, to] of [["End", 2], ["ArrowDown", 0], ["ArrowUp", 2], ["Home", 0], ["ArrowDown", 1]]) {
+    assert.equal(fire(el, "keydown", { key }).prevented, true, key);
+    assert.equal(at(), to, key);
+  }
+});
+
+test("a menu of nothing chosen starts on its first item", async () => {
+  const { document, menu } = await openWindow();
+  const el = menu(["Telegram", "Other program"], -1);
+  assert.equal(document.activeElement, el.children[0]);
+});
+
+test("Tab and Escape close a menu and go back to the control it belongs to", async () => {
+  for (const key of ["Tab", "Escape"]) {
+    const { canvas, document, fire, menu } = await openWindow();
+    const el = menu(["Microphone", "Headset"], 0);
+    const { made, prevented } = fire(el, "keydown", { key });
+    assert.deepEqual(made("ui_menu"), [[-1]], key);
+    assert.equal(el.hidden, true, key);
+    assert.equal(document.activeElement, canvas, key);
+    assert.equal(prevented, true, `${key} moves on from there`);
+  }
+});
+
+test("a screen reader is told what a key changed in the window, and nothing else", async () => {
+  const lines = (voice, pitch) => [voice, pitch, "Volume 100 %", ""];
+  const { document, fire, press, tells } = await openWindow({ ui_key: 1, ui_hotkey: 1 });
+  const said = () => document.getElementById("said").textContent;
+  tells(lines("Minion", "Pitch 0 st"));
+  press("Tab");
+  assert.equal(said() ?? "", "", "the first look is no news");
+  tells(lines("Robot", "Pitch 0 st"));
+  press("ArrowRight");
+  assert.equal(said(), "Robot");
+  tells(lines("Demon", "Pitch +3 st"));
+  fire(document, "keydown", { key: "PageDown", code: "PageDown", ctrlKey: true, altKey: true });
+  assert.equal(said(), "Demon. Pitch +3 st");
+  press("Tab");
+  assert.equal(said(), "Demon. Pitch +3 st", "nothing changed");
+  for (const page of ["index.html", "ru/index.html"]) {
+    assert.match(readFileSync(join(docs, page), "utf8"), /<p class="said" id="said" aria-live="polite"><\/p>/, page);
+  }
+});
+
+const wheel = { clientX: 400, clientY: 500, deltaY: 100, deltaMode: 0, ctrlKey: false };
+
+test("the wheel scrolls the window while it can, and Ctrl with it zooms the page", async () => {
+  const { canvas, fire } = await openWindow({ ui_drag_scroll: true });
+  const plain = fire(canvas, "wheel", wheel);
+  assert.deepEqual(plain.made("ui_drag_scroll"), [[400, 500, -100]]);
+  assert.equal(plain.prevented, true);
+  const zoom = fire(canvas, "wheel", { ...wheel, ctrlKey: true });
+  assert.deepEqual(zoom.made("ui_drag_scroll"), []);
+  assert.equal(zoom.prevented, false, "the browser never gets to zoom");
+});
+
+test("a wheel set to turn whole pages moves the window by more than a line", async () => {
+  const { canvas, fire } = await openWindow();
+  const moved = deltaMode => fire(canvas, "wheel", { ...wheel, deltaY: 1, deltaMode }).made("ui_drag_scroll")[0][2];
+  assert.equal(moved(1), -40);
+  assert.equal(moved(2), -340);
+});
+
+// A finger at each of `points`, in the window's DIPs. The browser sends pointer events first.
+const finger = (x, y, more = {}) => ({ clientX: x, clientY: y, button: 0, pointerType: "touch", isPrimary: true, ...more });
+const touches = (...points) => ({ touches: points.map(([x, y]) => finger(x, y)), cancelable: true });
+
+test("a finger on a slider keeps it, and the page does not pan it away", async () => {
+  const { canvas, fire } = await openWindow({ ui_draggable: true });
+  assert.equal(fire(canvas, "pointerdown", finger(100, 200)).made("ui_down").length, 1);
+  fire(canvas, "touchstart", touches([100, 200]));
+  const move = fire(canvas, "touchmove", touches([110, 200]));
+  assert.equal(move.prevented, true, "the browser pans, and cancels the drag");
+  assert.deepEqual(move.made("ui_drag_scroll"), [], "the pane scrolls under the slider");
+});
+
+test("a finger scrolls the pane under it while it can, and the page otherwise", async () => {
+  for (const scrolls of [true, false]) {
+    const { canvas, fire } = await openWindow({ ui_drag_scroll: scrolls });
+    fire(canvas, "pointerdown", finger(400, 500));
+    fire(canvas, "touchstart", touches([400, 500]));
+    const move = fire(canvas, "touchmove", touches([400, 480]));
+    assert.deepEqual(move.made("ui_drag_scroll"), [[400, 480, -20]]);
+    assert.equal(move.prevented, scrolls);
+    assert.deepEqual(fire(canvas, "pointerup", finger(400, 480)).made("ui_down"), [], "a scroll is no tap");
+  }
+});
+
+test("two fingers zoom the page, and neither scrolls, taps or drags in the window", async () => {
+  const { canvas, fire } = await openWindow({ ui_drag_scroll: true });
+  const second = (x, y) => finger(x, y, { isPrimary: false });
+  fire(canvas, "pointerdown", finger(400, 500));
+  fire(canvas, "touchstart", touches([400, 500]));
+  assert.deepEqual(fire(canvas, "pointerdown", second(600, 500)).calls, []);
+  fire(canvas, "touchstart", touches([400, 500], [600, 500]));
+  const pinch = fire(canvas, "touchmove", touches([390, 480], [610, 520]));
+  assert.equal(pinch.prevented, false, "the browser never gets to zoom");
+  assert.deepEqual(pinch.calls, []);
+  assert.deepEqual(fire(canvas, "pointerup", second(610, 520)).calls, []);
+  // One finger is left of the two, and goes on moving.
+  assert.deepEqual(fire(canvas, "touchmove", touches([390, 300])).calls, []);
+  assert.deepEqual(fire(canvas, "pointerup", finger(390, 300)).made("ui_down"), []);
+  // Both come up again without a move.
+  fire(canvas, "pointerdown", finger(400, 500));
+  fire(canvas, "touchstart", touches([400, 500]));
+  fire(canvas, "pointerdown", second(600, 500));
+  fire(canvas, "touchstart", touches([400, 500], [600, 500]));
+  assert.deepEqual(fire(canvas, "pointerup", second(600, 500)).made("ui_down"), []);
+  assert.deepEqual(fire(canvas, "pointerup", finger(400, 500)).made("ui_down"), []);
+});
+
+test("the canvas has a pixel for each of the screen's, up to what a phone can show", async () => {
+  const drawn = async (devicePixelRatio, scale) => {
+    const visualViewport = { scale, addEventListener() {} };
+    const { canvas } = await openWindow({}, undefined, { devicePixelRatio, visualViewport });
+    return [canvas.width, canvas.height];
+  };
+  assert.deepEqual(await drawn(2, 1), [2000, 1360]);
+  assert.deepEqual(await drawn(2, 1.5), [3000, 2040]);
+  const [width, height] = await drawn(3, 5);
+  assert.ok(width * height <= 4096 * 4096, `${width} x ${height}`);
+  assert.ok(width > 4500 && Math.abs(width / height - 1000 / 680) < 0.001, `${width} x ${height}`);
+});
+
 test("the window forgets its place when the keyboard moves on, not when its tab is left or its menu opens", async () => {
   const { calls, canvas, document } = await openWindow();
   const blurred = () => {
@@ -460,6 +785,81 @@ test("the window forgets its place when the keyboard moves on, not when its tab 
   assert.equal(blurred(), true, "Tab went on to the next link");
   document.getElementById("menu").hidden = false;
   assert.equal(blurred(), false, "the menu took the focus");
+});
+
+// The window with "Hear myself" in the wasm's place: what the page asks for is what it wants.
+// `screen` stands in for the browser's own values, as in openWindow.
+async function openLive(screen) {
+  let hears = false;
+  const starts = [];
+  const opened = await openWindow(
+    { ui_monitor: on => (hears = on), ui_wants: () => Number(hears) },
+    async (_ac, _bytes, _sample, ended) => {
+      const started = { ended, stopped: false, set() {}, stop: () => (started.stopped = true) };
+      starts.push(started);
+      return started;
+    },
+    screen,
+  );
+  const settle = () => new Promise(done => setImmediate(done));
+  const toggle = async () => {
+    vm.runInContext("toggle()", opened.ctx);
+    await settle();
+  };
+  const { elements } = opened;
+  const shown = () => [elements["try-label"].textContent, elements["try-note"].textContent];
+  return { starts, toggle, shown, hears: () => hears };
+}
+
+test("the page says so when the microphone goes away, and the next press starts it again", async () => {
+  const { starts, toggle, shown, hears } = await openLive();
+  await toggle();
+  assert.match(shown()[1], /^Listening/);
+  starts[0].ended("lost");
+  assert.deepEqual(shown(), [
+    "Try it with your microphone",
+    "The microphone went away: it was unplugged, or its permission was taken back.",
+  ]);
+  assert.equal(starts[0].stopped, true);
+  assert.equal(hears(), false, "the window still shows Hear myself on");
+  await toggle();
+  assert.match(shown()[1], /^Listening/);
+  starts[1].ended("stopped");
+  assert.match(shown()[1], /^The voices stopped working/);
+  assert.equal(shown()[0], "Try it with your microphone");
+  await toggle();
+  // The old microphone has no say over the new one.
+  starts[0].ended("lost");
+  assert.match(shown()[1], /^Listening/);
+});
+
+test("a browser that has no audio to give leaves the button off and says why", async () => {
+  const { toggle, shown, hears } = await openLive({
+    AudioContext: class {
+      constructor() {
+        throw new Error("no audio device");
+      }
+    },
+  });
+  await toggle();
+  assert.deepEqual(shown(), ["Try it with your microphone", "The voices could not start here: no audio device"]);
+  assert.equal(hears(), false);
+});
+
+test("each way a microphone fails to open has its own words", async () => {
+  for (const [name, expected] of [
+    ["NotAllowedError", /^The microphone was not allowed/],
+    ["NotFoundError", /^No microphone was found/],
+    ["NotReadableError", /^The microphone did not open\. Close other programs/],
+    ["AbortError", /^The voices could not start here: hardware$/],
+  ]) {
+    const { toggle, shown } = await openLive({
+      liveModule: { start: () => Promise.reject(Object.assign(new Error("hardware"), { name })) },
+    });
+    await toggle();
+    assert.equal(shown()[0], "Try it with your microphone", name);
+    assert.match(shown()[1], expected);
+  }
 });
 
 test("the hero's pause control holds the voices, and a second press turns them again", () => {
@@ -500,6 +900,28 @@ test("the live status is announced, and the try button names its state once", ()
   }
   assert.doesNotMatch(readFileSync(join(docs, "window.js"), "utf8"), /aria-pressed/);
   assert.match(readFileSync(join(docs, "site.css"), "utf8"), /\.try-btn\.on \{/);
+});
+
+test("the pages hold every element, text and file their scripts ask for", () => {
+  const scripts = ["site.js", "window.js", "live.js"].map(f => readFileSync(join(docs, f), "utf8")).join("\n");
+  const asked = re => new Set([...scripts.matchAll(re)].map(m => m[1]));
+  const ids = asked(/\$\("([^"]+)"\)/g);
+  assert.ok(ids.size > 10);
+  // T.x and T["x"], and what live.js calls `ended` with.
+  const keys = new Set([...asked(/\b(?:T|TEXT)(?:\.|\[")([\w.]+)/g), ...asked(/\bended\("(\w+)"\)/g)]);
+  assert.ok(keys.size > 10);
+  for (const file of ["index.html", "ru/index.html"]) {
+    const html = readFileSync(join(docs, file), "utf8");
+    for (const id of ids) assert.ok(html.includes(`id="${id}"`), `${file} has no #${id}`);
+    const texts = JSON.parse(html.match(/id="texts">([\s\S]*?)<\/script>/)[1]);
+    for (const key of keys) assert.ok(texts[key], `${file} has no text ${key}`);
+    for (const key of Object.keys(texts)) assert.ok(keys.has(key) || scripts.includes(`"${key}"`), `no script uses the text ${key}`);
+  }
+  const files = asked(/(?:new URL|import)\("(?:\.\/)?([^"]+)"/g);
+  assert.ok(files.has("worklet.js") && files.has("sample.mp3"));
+  // The deploy builds the wasm; it is not in the repository.
+  files.delete("goby.wasm");
+  for (const file of files) assert.ok(existsSync(join(docs, file)), `docs/${file} is missing`);
 });
 
 test("every rule that removes an outline has a visible focus ring on the same element", () => {
@@ -685,6 +1107,63 @@ test("the project's own Markdown passes", () => {
   assert.deepEqual(checkMarkdown(fileURLToPath(new URL("..", import.meta.url))), []);
 });
 
+// ---- The translations ----
+
+test("a language file is read as the app reads it", () => {
+  assert.deepEqual(parseLang("# a = comment\n  a = x\\ny \r\nb=2 = 3\n\nno equals sign\n"), {
+    entries: [["a", "x\\ny"], ["b", "2 = 3"]],
+    stray: ["no equals sign"],
+  });
+});
+
+// A repository with an English file, and a German one that has every text of it.
+function languages(edit) {
+  const dir = mkdtempSync(join(tmpdir(), "goby-lang-check-"));
+  const files = {
+    "src/lang.rs": '[("en", "English", file!("en")), ("de", "Deutsch", file!("de"))]',
+    "lang/en.lang": "# English\nupdate = Goby {version} is out\nrun = Run it\\nWithout installing\n",
+    "lang/de.lang": "# Deutsch\nupdate = Goby {version} ist da\nrun = Starten\\nOhne Installation\n",
+  };
+  edit?.(files);
+  try {
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, name)), { recursive: true });
+      writeFileSync(join(dir, name), text);
+    }
+    return checkLanguages(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a complete translation passes", () => {
+  assert.deepEqual(languages(), []);
+});
+
+const german = (from, to) => files => { files["lang/de.lang"] = files["lang/de.lang"].replace(from, to); };
+const translationProblems = [
+  ["a text that is missing", german(/^run.*\n/m, ""), /de\.lang: run is missing/],
+  ["a text English does not have", german(/$/, "gone = Weg\n"), /de\.lang: gone is not in en\.lang/],
+  ["a text that is there twice", german(/$/, "update = Goby {version}\n"), /de\.lang: update is there twice/],
+  ["a text left empty", german(/^update.*$/m, "update ="), /de\.lang: update is empty/],
+  ["a misspelt placeholder", german("{version}", "{verzion}"), /update has the placeholders "\{verzion\}", en\.lang has "\{version\}"/],
+  ["a line break that was lost", german("\\n", " "), /run breaks lines differently/],
+  ["a line that is not key = text", german(/$/, "Ohne Installation\n"), /"Ohne Installation" is not key = text/],
+  ["a file Goby does not offer", files => { files["lang/uk.lang"] = files["lang/de.lang"]; }, /uk\.lang: not in LANGUAGES/],
+];
+
+for (const [name, edit, expected] of translationProblems) {
+  test(`the translation check names ${name}`, () => {
+    const found = languages(edit);
+    assert.equal(found.length, 1, found.join("\n"));
+    assert.match(found[0], expected);
+  });
+}
+
+test("the app's own translations pass", () => {
+  assert.deepEqual(checkLanguages(fileURLToPath(new URL("..", import.meta.url))), []);
+});
+
 test("the command line says what it expects instead of a stack trace", () => {
   const script = fileURLToPath(new URL("./check.mjs", import.meta.url));
   const bare = mkdtempSync(join(tmpdir(), "site-check-"));
@@ -793,4 +1272,49 @@ test("the Rust version needed to build is the same in the README and install.md"
     ...figures(read("README.md"), /Rust (\d+\.\d+)/g),
     ...figures(read("docs/install.md"), /Rust (\d+\.\d+)/g),
   ]);
+});
+
+// The app's English texts and its catalog: each voice's name, group, and whether its recipe
+// has an echo or a room.
+const english = new Map(parseLang(read("lang/en.lang")).entries);
+const catalog = [...read("src/voices.rs").matchAll(/^ {4}voice!\("(\w+)", (\w+)(.*)\),$/gm)].map(([, id, group, recipe]) => ({
+  name: english.get(`voice.${id}`),
+  group,
+  echo: recipe.includes("echo_mix"),
+  room: recipe.includes("reverb_mix"),
+}));
+
+test("the README's table of voices is the app's catalog, group by group", () => {
+  const rows = [...read("README.md").matchAll(/^\| (\w+) \| (.*) \|$/gm)].slice(1);
+  const listed = Object.fromEntries(rows.map(([, group, names]) => [group, names.split(", ").sort()]));
+  const groups = {};
+  for (const v of catalog) (groups[v.group] ??= []).push(v.name);
+  for (const names of Object.values(groups)) names.sort();
+  assert.deepEqual(listed, groups);
+});
+
+test("the voices the troubleshooting guide says have an echo or a room are those that do", () => {
+  const guide = read("docs/troubleshooting.md").replace(/\s+/g, " ");
+  const names = list => list.split(/, | and /);
+  const having = effect => catalog.filter(v => v[effect]).map(v => v.name);
+  const [, count, echoing] = guide.match(/(\w+) have an echo: ([^.]+)\./);
+  assert.deepEqual(names(echoing).sort(), having("echo").sort());
+  assert.equal(count, ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"][having("echo").length]);
+  const [, rooms] = guide.match(/Twenty-four have a room \(reverb\), from ([^.]+)\./);
+  for (const name of rooms.split(/ and | to |, /)) assert.ok(having("room").includes(name), `${name} has no room`);
+  assert.equal(having("room").length, 24);
+  const [, dry] = guide.match(/without either, such as ([^.]+), to hear/);
+  for (const name of dry.split(/, | or /)) assert.ok(catalog.some(v => v.name === name && !v.echo && !v.room), name);
+});
+
+test("the troubleshooting guide quotes the window as it speaks", () => {
+  const guide = read("docs/troubleshooting.md").replace(/\s+/g, " ");
+  const texts = [...english.values()];
+  // "..." in a quotation stands for a value the app fills in.
+  const quoted = figures(guide, /"([^"]+)"/g).flatMap(q => q.split("...")).map(q => q.trim()).filter(Boolean);
+  assert.ok(quoted.length > 5);
+  for (const q of quoted) assert.ok(texts.some(t => t.includes(q)), `the app never says "${q}"`);
+  const places = figures(guide, /Settings > ((?:\w+ > )*[A-Z]\w+(?: to)?)/g).flatMap(path => path.split(" > "));
+  assert.ok(places.length > 5);
+  for (const place of places) assert.ok(texts.includes(place), `there is no "${place}" in Settings`);
 });

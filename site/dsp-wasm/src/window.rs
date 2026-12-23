@@ -7,6 +7,8 @@ use std::time::Duration;
 use crate::demo::{self, DemoHost};
 use crate::draw::{Align, Canvas, Color, Font, R, glyph};
 use crate::host::{Hotkey, Key, Link, SCOPE_LEN};
+use crate::lang::{tr, trf};
+use crate::settings::write_decimal;
 use crate::theme::Theme;
 use crate::ui::{App, KeyAction, Popup, Switch};
 
@@ -27,6 +29,8 @@ unsafe extern "C" {
     fn unshift();
     /// Opens a menu: labels separated by newlines, the checked one (or -1), and where.
     fn menu(labels: *const u8, len: usize, checked: i32, x: f32, y: f32);
+    /// The lines of `status`, for the page to say aloud what changed in them.
+    fn tell(lines: *const u8, len: usize);
 }
 
 fn rgba(c: Color) -> u32 {
@@ -195,11 +199,6 @@ pub extern "C" fn ui_right(x: f32, y: f32) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn ui_wheel(x: f32, y: f32, notches: f32) {
-    app().wheel((x, y), notches);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn ui_drag_scroll(x: f32, y: f32, dy: f32) -> bool {
     app().drag_scroll((x, y), dy)
 }
@@ -237,6 +236,34 @@ pub extern "C" fn ui_key(k: u32) -> bool {
     true
 }
 
+/// Gives the page the chosen voice and the sliders in words, for a screen reader: it cannot
+/// see what a key did on a canvas.
+#[unsafe(no_mangle)]
+pub extern "C" fn ui_tell() {
+    let lines = status(app());
+    unsafe { tell(lines.as_ptr(), lines.len()) };
+}
+
+/// The voice, then each slider with its value, always on the same line of its own. The gate's
+/// is empty while the gate is off.
+fn status(a: &App<DemoHost>) -> String {
+    let p = a.host.params.get();
+    let voice = crate::voices::ALL[p.voice].name();
+    let voice = if p.enabled { voice.to_string() } else { format!("{voice}. {}", tr!("scope.off")) };
+    let signed = |v: f32| if v > 0.0 { format!("+{}", write_decimal(v)) } else { write_decimal(v) };
+    let percent = |v: f32| format!("{} %", write_decimal((v * 100.0).round()));
+    let db = |v: f32| trf!("unit.db", &[("value", &signed(v))]);
+    [
+        voice,
+        format!("{} {}", tr!("quick.pitch"), trf!("unit.semitones", &[("value", &signed(p.tone))])),
+        format!("{} {}", tr!("quick.volume"), percent(p.volume)),
+        format!("{} {}", tr!("settings.mix"), percent(p.dry_mix)),
+        format!("{} {}", tr!("settings.gain"), db(p.gain_db)),
+        if p.gate_db.is_nan() { String::new() } else { format!("{} {}", tr!("settings.gate_db"), db(p.gate_db)) },
+    ]
+    .join("\n")
+}
+
 /// The keyboard focus left the window for another part of the page.
 #[unsafe(no_mangle)]
 pub extern "C" fn ui_blur() {
@@ -258,9 +285,17 @@ pub extern "C" fn ui_hotkey(k: u32) -> bool {
 /// Hear yourself on or off, from the page's own button.
 #[unsafe(no_mangle)]
 pub extern "C" fn ui_monitor(on: bool) {
-    let a = app();
+    monitor(app(), on);
+}
+
+fn monitor(a: &mut App<DemoHost>, on: bool) {
     if a.is_on(Switch::Monitor) != on {
         a.flip(Switch::Monitor);
+    }
+    // With Output on the speakers the voice is heard without the switch, but the page's button
+    // has to stop the microphone all the same.
+    if !on {
+        a.host.live = false;
     }
 }
 
@@ -303,4 +338,44 @@ pub extern "C" fn ui_scope_len() -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn ui_latency(ms: f32) {
     app().host.latency = ms;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Settings;
+
+    fn window(settings: Settings) -> App<DemoHost> {
+        App::new(DemoHost::default(), settings, Theme::new(true, [0xFFB900; 7]), 96.0)
+    }
+
+    #[test]
+    fn a_screen_reader_is_told_the_voice_and_the_sliders() {
+        let settings = |lang: &str| Settings { lang: lang.into(), ..demo::settings() };
+        let mut a = window(settings("en"));
+        assert_eq!(
+            status(&a),
+            "Minion\nPitch 0 st\nVolume 100 %\nOriginal voice in mix 0 %\nGain 0 dB\nGate threshold -50 dB"
+        );
+        a.key(Key::Right);
+        assert!(status(&a).starts_with("Robot\n"), "{}", status(&a));
+        a.hotkey(Hotkey::Toggle);
+        assert!(status(&a).starts_with("Robot. Effect off: your own voice goes through\n"), "{}", status(&a));
+        let a = window(Settings { semitones: 3.0, gate: false, ..settings("ru") });
+        assert!(status(&a).starts_with("Миньон\nТон +3 "), "{}", status(&a));
+        assert!(status(&a).ends_with(" дБ\n"), "{}", status(&a));
+    }
+
+    #[test]
+    fn the_pages_button_starts_and_stops_the_voice_wherever_it_is_sent() {
+        for output in ["", "speakers"] {
+            let mut a = window(Settings { output: output.into(), ..demo::settings() });
+            for _ in 0..2 {
+                monitor(&mut a, true);
+                assert!(a.host.live, "{output:?}");
+                monitor(&mut a, false);
+                assert!(!a.host.live, "{output:?} keeps the microphone on");
+            }
+        }
+    }
 }

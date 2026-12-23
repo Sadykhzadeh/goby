@@ -23,7 +23,8 @@ goby.exe --tray                                           # start into the tray,
 
 At most once a day, a little after it starts, Goby asks GitHub and a mirror on the author's own server for the manifest of
 their latest release: a few lines naming the version, the size and SHA-256 of the
-executable, and where to download it. Every release is published to both, and the
+executable, and where to download it. When neither answers, as before the network is up, it
+asks again after a minute, then less and less often. Every release is published to both, and the
 newest version either one offers wins, so Goby keeps updating while one of them is down.
 When a newer one is out, Settings says so and installs it with one click; a portable copy
 gets a link to the release page instead.

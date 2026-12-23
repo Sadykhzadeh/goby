@@ -26,7 +26,7 @@ tray.effect = Effect: {voice}
   English text, spelled the same; move it wherever the sentence needs it.
 - A line that starts with `#` is a comment. Empty lines are ignored.
 - A key missing from a file shows in English, so a half-done translation still runs; the
-  tests only pass once every key is there.
+  checks only pass once every key is there.
 
 `en.lang` is the reference: every key the code uses is there.
 
@@ -41,8 +41,10 @@ tray.effect = Effect: {voice}
    ("de", "Deutsch", file!("de")),
    ```
 
-3. Run `cargo test --release`. It checks that the new file has every key of `en.lang` and
-   no other, no key twice, and the same `{…}` placeholders in every text.
+3. Run `node site/check.mjs`, on any system with [Node.js](https://nodejs.org/). It checks
+   that the new file has every key of `en.lang` and no other, no key twice, the same `{…}`
+   placeholders and line breaks in every text, and that `LANGUAGES` lists it. The app's own
+   tests, which need Windows, check the same.
 
 Then look at the window at its smallest size: a text that runs longer than the English
 one can be cut off with an ellipsis.

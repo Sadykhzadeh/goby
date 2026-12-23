@@ -257,6 +257,13 @@ pub fn fill(text: &'static str, values: &[(&str, &str)]) -> String {
 mod tests {
     use super::*;
 
+    /// The folder that holds `lang/` and `src/`: the app's own, or two above the website's crate,
+    /// which builds this file too.
+    fn root() -> &'static std::path::Path {
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        here.ancestors().find(|dir| dir.join("lang/en.lang").exists()).unwrap()
+    }
+
     fn placeholders(text: &str) -> Vec<&str> {
         let mut found: Vec<&str> = text.split('{').skip(1).filter_map(|s| s.split_once('}')).map(|(n, _)| n).collect();
         found.sort();
@@ -297,10 +304,7 @@ mod tests {
 
     #[test]
     fn every_file_has_the_same_keys_once_and_the_same_placeholders() {
-        let read = |code: &str| {
-            let path = format!("{}/lang/{code}.lang", env!("CARGO_MANIFEST_DIR"));
-            std::fs::read_to_string(path).unwrap()
-        };
+        let read = |code: &str| std::fs::read_to_string(root().join(format!("lang/{code}.lang"))).unwrap();
         let en_file = read("en");
         let english = lines(&en_file);
         for (i, (key, _)) in english.iter().enumerate() {
@@ -316,8 +320,8 @@ mod tests {
                 };
                 assert_eq!(placeholders(text), placeholders(en), "{code}: {key}");
                 assert_eq!(
-                    text.matches("\\n").count(),
-                    en.matches("\\n").count(),
+                    text.matches('\n').count(),
+                    en.matches('\n').count(),
                     "{code}: {key} breaks lines differently"
                 );
                 assert!(!text.is_empty(), "{code}: {key} is empty");
@@ -330,9 +334,7 @@ mod tests {
             }
             assert!(!name.is_empty() && code.len() == 2, "{code}");
             // Every line that is not a comment is a key and its text.
-            let path = format!("{}/lang/{code}.lang", env!("CARGO_MANIFEST_DIR"));
-            let raw = std::fs::read_to_string(path).unwrap();
-            let lines = raw.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
+            let lines = file.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
             assert_eq!(
                 lines.clone().filter(|l| l.contains(" = ")).count(),
                 table.len(),
@@ -367,7 +369,7 @@ mod tests {
             }
         }
         let mut out = Vec::new();
-        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut out);
+        walk(&root().join("src"), &mut out);
         out.extend(crate::voices::ALL.iter().map(|v| format!("voice.{}", v.id)));
         out.sort();
         out.dedup();

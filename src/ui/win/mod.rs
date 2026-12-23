@@ -26,7 +26,7 @@ use crate::host::{Host, Hotkey, Key};
 use crate::lang::tr;
 use crate::settings::Settings;
 use crate::theme::Theme;
-use crate::{hotkeys, icon, tray};
+use crate::{hotkeys, icon, install, tray, update};
 
 mod background;
 mod desktop;
@@ -50,13 +50,13 @@ fn show_popup(p: &Popup, hwnd: HWND, dpi: f32) -> Option<String> {
         let menu = CreatePopupMenu().ok()?;
         for (i, label) in p.labels.iter().enumerate() {
             let flags = if p.checked == Some(i) { MF_STRING | MF_CHECKED } else { MF_STRING };
-            let _ = AppendMenuW(menu, flags, i + 1, &HSTRING::from(label.as_str()));
+            let _ = AppendMenuW(menu, flags, i + 1, &tray::menu_text(label));
         }
         if let Some((label, _)) = &p.browse {
             if !p.labels.is_empty() {
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             }
-            let _ = AppendMenuW(menu, MF_STRING, BROWSE, &HSTRING::from(label.as_str()));
+            let _ = AppendMenuW(menu, MF_STRING, BROWSE, &tray::menu_text(label));
         }
         let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN;
         let id = TrackPopupMenuEx(menu, flags.0, at.x, at.y, hwnd, None);
@@ -204,26 +204,27 @@ fn system_theme() -> Theme {
 }
 
 impl Win {
-    fn paint(&mut self) -> Result<()> {
-        if self.host.gfx.is_none() {
-            let mut rc = RECT::default();
-            unsafe { GetClientRect(self.host.hwnd, &mut rc)? };
-            self.host.gfx = Some(Gfx::new(self.host.hwnd, rc.right as u32, rc.bottom as u32, self.dpi)?);
-        }
-        let g = self.host.gfx.take().unwrap();
+    fn new_gfx(&self) -> Result<Gfx> {
+        let mut rc = RECT::default();
+        unsafe { GetClientRect(self.host.hwnd, &mut rc)? };
+        Gfx::new(self.host.hwnd, rc.right as u32, rc.bottom as u32, self.dpi)
+    }
+
+    /// Draws a frame. After one that failed (driver update, GPU reset) the window stays dirty
+    /// with no `gfx`, so the next tick tries again on a new device. That says nothing about the
+    /// audio, whose status is left alone.
+    fn paint(&mut self) {
+        self.dirty = true;
+        let Some(g) = self.host.gfx.take().or_else(|| self.new_gfx().ok()) else { return };
         let background = if self.host.mica { Color::default() } else { self.theme.solid_background() };
         g.begin(background);
         self.draw(&g);
         let drawn = g.take_error();
-        let presented = g.end();
-        self.host.gfx = Some(g);
-        drawn?;
-        if presented.is_err() {
-            // Device lost (driver update, GPU reset): rebuild on the next frame.
-            self.host.gfx = None;
+        // The frame is ended whether or not something in it failed.
+        if g.end().and(drawn).is_ok() {
+            self.host.gfx = Some(g);
+            self.dirty = false;
         }
-        self.dirty = false;
-        Ok(())
     }
 
     /// Ticks once a frame while the window can be seen. Otherwise only the device retry,
@@ -324,8 +325,11 @@ fn point(lp: LPARAM, dpi: f32) -> (f32, f32) {
     (x * 96.0 / dpi, y * 96.0 / dpi)
 }
 
-fn key_of(vk: u16, shift: bool) -> Option<Key> {
+/// The window's key for `vk`. A key held down repeats: the arrows, Tab and the like go on, but
+/// one that presses or switches something counts once.
+fn key_of(vk: u16, shift: bool, repeat: bool) -> Option<Key> {
     Some(match VIRTUAL_KEY(vk) {
+        VK_S | VK_RETURN | VK_SPACE if repeat => return None,
         VK_LEFT => Key::Left,
         VK_RIGHT => Key::Right,
         VK_UP => Key::Up,
@@ -343,9 +347,14 @@ fn key_of(vk: u16, shift: bool) -> Option<Key> {
     })
 }
 
-/// Whether a Shift key is held down right now.
-fn shift_held() -> bool {
-    unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 }
+/// Whether a `WM_KEYDOWN` is a repeat of a key that was down already, from its `lParam`.
+fn repeated(lp: LPARAM) -> bool {
+    lp.0 & (1 << 30) != 0
+}
+
+/// Whether `key` is held down right now.
+fn held(key: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(key.0 as i32) < 0 }
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -353,14 +362,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         let Some(app) = app_of(hwnd) else { return DefWindowProcW(hwnd, msg, wp, lp) };
         match msg {
             WM_PAINT => {
-                if let Err(e) = app.paint() {
-                    app.status = e.message();
-                    app.healthy = false;
-                }
+                app.paint();
                 let _ = ValidateRect(Some(hwnd), None);
                 LRESULT(0)
             }
             WM_ERASEBKGND => LRESULT(1),
+            WM_TIMER if wp.0 == updates::CHECK_TIMER => {
+                app.host.check_for_update(&app.settings, Duration::ZERO);
+                LRESULT(0)
+            }
             WM_TIMER => {
                 app.shown = IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && !app.covered();
                 app.tick();
@@ -409,6 +419,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 app.up();
                 LRESULT(0)
             }
+            // Alt+Tab or a UAC prompt took the mouse during a drag, and the button's release with
+            // it. After `up` has let go of the mouse itself there is no drag left to end.
+            WM_CAPTURECHANGED if lp.0 != hwnd.0 as isize => {
+                app.up();
+                LRESULT(0)
+            }
             WM_MOUSEWHEEL => {
                 let mut p = POINT { x: (lp.0 & 0xffff) as i16 as i32, y: ((lp.0 >> 16) & 0xffff) as i16 as i32 };
                 let _ = ScreenToClient(hwnd, &mut p);
@@ -416,17 +432,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 app.wheel(at, ((wp.0 >> 16) & 0xffff) as i16 as f32 / 120.0);
                 LRESULT(0)
             }
-            WM_KEYDOWN => match key_of(wp.0 as u16, shift_held()).map(|k| app.key(k)) {
-                Some(KeyAction::Menu(popup)) => {
-                    // As for a click: the menu runs its own loop, then its answer goes back in.
-                    let chosen = show_popup(&popup, hwnd, app.dpi);
-                    let Some(app) = app_of(hwnd) else { return LRESULT(0) };
-                    app.menu_done(popup.pick, chosen);
-                    LRESULT(0)
+            // Ctrl+S and the like are other programs' shortcuts, not this window's keys.
+            WM_KEYDOWN if !held(VK_CONTROL) => {
+                match key_of(wp.0 as u16, held(VK_SHIFT), repeated(lp)).map(|k| app.key(k)) {
+                    Some(KeyAction::Menu(popup)) => {
+                        // As for a click: the menu runs its own loop, then its answer goes back in.
+                        let chosen = show_popup(&popup, hwnd, app.dpi);
+                        let Some(app) = app_of(hwnd) else { return LRESULT(0) };
+                        app.menu_done(popup.pick, chosen);
+                        LRESULT(0)
+                    }
+                    Some(KeyAction::Handled) => LRESULT(0),
+                    _ => DefWindowProcW(hwnd, msg, wp, lp),
                 }
-                Some(KeyAction::Handled) => LRESULT(0),
-                _ => DefWindowProcW(hwnd, msg, wp, lp),
-            },
+            }
             WM_GETMINMAXINFO => {
                 let info = &mut *(lp.0 as *mut MINMAXINFO);
                 let style = WINDOW_STYLE(GetWindowLongW(hwnd, GWL_STYLE) as u32);
@@ -503,7 +522,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             tray::WM_TRAY => {
                 match tray::event(lp) {
-                    tray::SELECT | tray::KEY_SELECT => app.show(),
+                    tray::SELECT | tray::KEY_SELECT | tray::NOTE_CLICK => app.show(),
                     tray::MIDDLE_CLICK => app.hotkey(Hotkey::Toggle),
                     WM_CONTEXTMENU => {
                         let (items, acts): (Vec<_>, Vec<_>) = app.tray_menu().into_iter().unzip();
@@ -520,6 +539,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             m if m == taskbar_created() => {
                 // Explorer restarted and forgot every icon.
                 app.add_tray_icon();
+                LRESULT(0)
+            }
+            // Signing out or shutting down: Windows ends the process without a WM_DESTROY.
+            WM_ENDSESSION => {
+                if wp.0 != 0 {
+                    app.remember_window();
+                    app.settings.save();
+                }
                 LRESULT(0)
             }
             WM_DESTROY => {
@@ -563,11 +590,14 @@ pub fn run(hidden: bool) -> Result<()> {
                 return Ok(());
             }
             if let Ok(hwnd) = FindWindowW(w!("GobyWindow"), PCWSTR::null()) {
-                let _ = ShowWindow(hwnd, SW_RESTORE);
-                let _ = SetForegroundWindow(hwnd);
+                tray::show_running(hwnd);
             }
             return Ok(());
         }
+        // Only the first Goby may tidy: a second start would take the folder away from an
+        // update the first is downloading.
+        install::tidy();
+        update::tidy();
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(None)?;
@@ -600,7 +630,7 @@ pub fn run(hidden: bool) -> Result<()> {
         // Where it was closed, if that place is still on a monitor; else fit the monitor it
         // landed on: its DPI, and its work area on small laptops.
         let settings = Settings::load();
-        let saved = settings.window.filter(|p| placement::restore(hwnd, p));
+        let saved = settings.window.and_then(|p| placement::restore(hwnd, p));
         let dpi = GetDpiForWindow(hwnd);
         let (mut w, mut h) = window_size(WIDTH, HEIGHT, dpi, style);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -653,14 +683,29 @@ mod tests {
 
     #[test]
     fn tab_moves_forward_and_shift_tab_back() {
-        assert_eq!(key_of(VK_TAB.0, false), Some(Key::Tab));
-        assert_eq!(key_of(VK_TAB.0, true), Some(Key::BackTab));
-        assert_eq!(key_of(VK_TAB.0 + 1, false), None);
+        assert_eq!(key_of(VK_TAB.0, false, false), Some(Key::Tab));
+        assert_eq!(key_of(VK_TAB.0, true, false), Some(Key::BackTab));
+        assert_eq!(key_of(VK_TAB.0 + 1, false, false), None);
     }
 
     #[test]
     fn enter_and_space_press_the_focus() {
-        assert_eq!(key_of(VK_RETURN.0, false), Some(Key::Enter));
-        assert_eq!(key_of(VK_SPACE.0, false), Some(Key::Space));
+        assert_eq!(key_of(VK_RETURN.0, false, false), Some(Key::Enter));
+        assert_eq!(key_of(VK_SPACE.0, false, false), Some(Key::Space));
+    }
+
+    #[test]
+    fn a_held_key_presses_once_while_the_arrows_and_tab_go_on() {
+        // Space held down for its second message: scan code 0x39, previous state 1.
+        assert!(!repeated(LPARAM(0x0039_0001)));
+        assert!(repeated(LPARAM(0x4039_0001)));
+        for vk in [VK_RETURN, VK_SPACE, VK_S] {
+            assert!(key_of(vk.0, false, false).is_some());
+            assert_eq!(key_of(vk.0, false, true), None);
+        }
+        for vk in [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_TAB] {
+            assert_eq!(key_of(vk.0, false, true), key_of(vk.0, false, false));
+            assert!(key_of(vk.0, false, true).is_some());
+        }
     }
 }

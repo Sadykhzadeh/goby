@@ -22,6 +22,7 @@ use windows::core::{BOOL, GUID, HSTRING, Interface, PCWSTR, Result, w};
 
 use crate::files::{self, parent};
 use crate::lang::{self, tr, trf};
+use crate::startup::{approved, autostart_command, starts};
 use crate::{apps, engine, policy, settings::Settings};
 
 const UNINSTALL_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Goby");
@@ -44,6 +45,11 @@ fn known_folder(id: &GUID) -> Option<String> {
 /// `%LOCALAPPDATA%\Programs\Goby`, where per-user programs belong.
 pub fn install_dir() -> Option<String> {
     known_folder(&FOLDERID_UserProgramFiles).map(|d| format!("{d}\\Goby"))
+}
+
+/// The installed program, if there is one.
+pub fn installed_exe() -> Option<String> {
+    install_dir().map(|d| format!("{d}\\goby.exe")).filter(|exe| files::exists(exe))
 }
 
 fn same_dir(a: &str, b: &str) -> bool {
@@ -141,18 +147,6 @@ fn write_uninstall_entry(exe: &str) {
     }
 }
 
-/// What Windows runs at sign-in: Goby in the tray, without the setup question a copy
-/// outside the install folder would ask.
-pub fn autostart_command(exe: &str, installed: bool) -> String {
-    let portable = if installed { "" } else { " --portable" };
-    format!("\"{exe}\"{portable} --tray")
-}
-
-/// Task Manager marks an entry it switched off with an odd first byte.
-pub fn approved(state: &[u8]) -> bool {
-    state.first().is_none_or(|b| b % 2 == 0)
-}
-
 fn read_value(key: PCWSTR, name: PCWSTR) -> Option<Vec<u8>> {
     let mut size = 0u32;
     unsafe {
@@ -176,9 +170,18 @@ fn read_value(key: PCWSTR, name: PCWSTR) -> Option<Vec<u8>> {
     }
 }
 
-/// Whether Windows starts Goby at sign-in.
+/// The text of a REG_SZ value's bytes, without the NUL at its end.
+fn reg_text(data: &[u8]) -> String {
+    let wide: Vec<u16> = data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+    let end = wide.iter().position(|c| *c == 0).unwrap_or(wide.len());
+    String::from_utf16_lossy(&wide[..end])
+}
+
+/// Whether Windows starts this copy of Goby at sign-in.
 pub fn starts_with_windows() -> bool {
-    read_value(RUN_KEY, w!("Goby")).is_some() && read_value(APPROVED_KEY, w!("Goby")).is_none_or(|s| approved(&s))
+    let Some(exe) = files::current_exe() else { return false };
+    read_value(RUN_KEY, w!("Goby")).is_some_and(|c| starts(&reg_text(&c), &exe))
+        && read_value(APPROVED_KEY, w!("Goby")).is_none_or(|s| approved(&s))
 }
 
 pub fn set_start_with_windows(on: bool) {
@@ -189,7 +192,15 @@ pub fn set_start_with_windows(on: bool) {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, w!("Goby"));
             return;
         }
-        let Some(exe) = files::current_exe() else { return };
+    }
+    if let Some(exe) = files::current_exe() {
+        start_at_sign_in(&exe, is_installed_copy());
+    }
+}
+
+/// Writes the entry that starts `exe` at sign-in, over one for another copy.
+fn start_at_sign_in(exe: &str, installed: bool) {
+    unsafe {
         let mut key = HKEY::default();
         let created = RegCreateKeyExW(
             HKEY_CURRENT_USER,
@@ -203,7 +214,7 @@ pub fn set_start_with_windows(on: bool) {
             None,
         );
         if created == ERROR_SUCCESS {
-            set_string(key, "Goby", &autostart_command(&exe, is_installed_copy()));
+            set_string(key, "Goby", &autostart_command(exe, installed));
             let _ = RegCloseKey(key);
         }
     }
@@ -252,6 +263,11 @@ pub fn install(desktop_shortcut: bool) -> std::io::Result<String> {
         }
     }
     write_uninstall_entry(&target);
+    // Sign-in may still start the portable copy this one was installed from. An "off" from Task
+    // Manager is kept beside the entry and stays.
+    if read_value(RUN_KEY, w!("Goby")).is_some() {
+        start_at_sign_in(&target, true);
+    }
     Ok(target)
 }
 
@@ -298,8 +314,11 @@ fn use_chosen_language() {
 /// The first-run question, as a native task dialog with command links.
 pub fn ask() -> Choice {
     use_chosen_language();
-    let installed = install_dir().is_some_and(|d| files::exists(&format!("{d}\\goby.exe")));
-    let install_text = if installed { HSTRING::from(tr!("setup.update")) } else { HSTRING::from(tr!("setup.install")) };
+    let install_text = if installed_exe().is_some() {
+        HSTRING::from(tr!("setup.update"))
+    } else {
+        HSTRING::from(tr!("setup.install"))
+    };
     let run_text = HSTRING::from(tr!("setup.run"));
     let buttons = [
         TASKDIALOG_BUTTON { nButtonID: INSTALL, pszButtonText: PCWSTR(install_text.as_ptr()) },
@@ -468,14 +487,14 @@ fn remove_folder_after_exit() {
 
 /// Starts a program and leaves it running. Through the shell rather than std::process,
 /// whose process plumbing would add about 30 KB to the executable for two launches.
-/// The arguments reach the program verbatim.
-pub fn launch(file: impl windows::core::Param<PCWSTR>, args: &str, dir: Option<&str>, show: SHOW_WINDOW_CMD) {
+/// The arguments reach the program verbatim. False when Windows did not start it, as when a
+/// policy or an antivirus forbids it.
+pub fn launch(file: impl windows::core::Param<PCWSTR>, args: &str, dir: Option<&str>, show: SHOW_WINDOW_CMD) -> bool {
     let args = HSTRING::from(args);
     let dir = dir.map(HSTRING::from);
     let dir = dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr()));
-    unsafe {
-        ShellExecuteW(None, w!("open"), file, &args, dir, show);
-    }
+    // Not a handle but a number: anything up to 32 is an error.
+    unsafe { ShellExecuteW(None, w!("open"), file, &args, dir, show).0 as isize > 32 }
 }
 
 /// Removes the previous version an update moved aside, once it is no longer running.
@@ -488,13 +507,6 @@ pub fn tidy() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sign_in_starts_goby_in_the_tray_without_the_setup_question() {
-        let exe = r"C:\Users\a\AppData\Local\Programs\Goby\goby.exe";
-        assert_eq!(autostart_command(exe, true), r#""C:\Users\a\AppData\Local\Programs\Goby\goby.exe" --tray"#);
-        assert_eq!(autostart_command(r"D:\tools\goby.exe", false), r#""D:\tools\goby.exe" --portable --tray"#);
-    }
 
     #[test]
     fn a_failed_copy_puts_the_previous_program_back() {
@@ -514,14 +526,6 @@ mod tests {
     }
 
     #[test]
-    fn task_manager_switches_an_entry_off_with_an_odd_first_byte() {
-        assert!(approved(&[2, 0, 0, 0]));
-        assert!(approved(&[6, 0, 0, 0]));
-        assert!(!approved(&[3, 0, 0, 0, 1, 2, 3, 4]));
-        assert!(approved(&[]));
-    }
-
-    #[test]
     fn the_apps_entry_names_the_author_and_uninstalls_quietly_too() {
         let entry = uninstall_entry(r"C:\Users\me\AppData\Local\Programs\Goby\goby.exe", 460);
         let get = |k: &str| entry.iter().find(|(n, _, _)| *n == k).and_then(|(_, v, _)| v.clone());
@@ -534,6 +538,14 @@ mod tests {
         );
         assert!(get("QuietUninstallString").unwrap().ends_with("--uninstall --quiet"));
         assert_eq!(entry.iter().find(|(n, _, _)| *n == "EstimatedSize").map(|e| e.2), Some(460));
+    }
+
+    #[test]
+    fn registry_text_ends_at_its_nul() {
+        let bytes = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        assert_eq!(reg_text(&bytes("D:\\Гоби\0")), "D:\\Гоби");
+        assert_eq!(reg_text(&bytes("no nul")), "no nul");
+        assert_eq!(reg_text(&[]), "");
     }
 
     #[test]

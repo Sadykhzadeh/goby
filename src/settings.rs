@@ -1,8 +1,15 @@
 //! Remembers the last devices and voice in %APPDATA%\Goby\settings.ini (plain key=value).
 
+use std::io;
+use std::time::Duration;
+
 // The website builds this file too; it keeps its settings in the page, not in files.
 #[cfg(windows)]
 use crate::files;
+
+/// The most that is kept of settings this version does not know. A damaged file is read as
+/// such too, and what it holds should not be carried along without end.
+const UNKNOWN_MAX: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -48,6 +55,11 @@ pub struct Settings {
     pub lang: String,
     /// Where the window was when it was last hidden or closed; `None` lets Windows choose.
     pub window: Option<Placement>,
+    /// Lines with keys this version does not know, from a newer one: saved as they were read.
+    pub unknown: String,
+    /// There is a settings.ini, but it could not be read. These are the defaults then, and
+    /// saving them would replace what it holds.
+    pub unread: bool,
 }
 
 /// The window's normal (not maximised) rectangle in screen pixels, and whether it was
@@ -151,22 +163,39 @@ impl Default for Settings {
             update_checked: 0,
             lang: "auto".into(),
             window: None,
+            unknown: String::new(),
+            unread: false,
         }
     }
 }
 
-/// Comma-separated executable names, lower-cased, empty entries dropped. A file name can hold
-/// a comma or a percent sign, so `join` writes each as `%2C` or `%25` and this reads them back.
+/// Comma-separated executable names or voice ids, lower-cased, empty entries dropped and
+/// repeated ones kept once. A file name can hold a comma or a percent sign, so `join` writes
+/// each as `%2C` or `%25` and this reads them back.
 fn list(dst: &mut Vec<String>, v: &str) {
-    *dst = v
-        .split(',')
-        .map(|s| s.trim().replace("%2C", ",").replace("%25", "%").to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
-        .collect();
+    dst.clear();
+    for s in v.split(',') {
+        let s = s.trim().replace("%2C", ",").replace("%2c", ",").replace("%25", "%").to_ascii_lowercase();
+        if !s.is_empty() && !dst.contains(&s) {
+            dst.push(s);
+        }
+    }
 }
 
 fn join(items: &[String]) -> String {
     items.iter().map(|s| s.replace('%', "%25").replace(',', "%2C")).collect::<Vec<_>>().join(",")
+}
+
+/// A switch: 1, true, on or yes, and 0, false, off or no, in any case. Anything else leaves
+/// it as it is.
+#[inline(never)]
+fn switch(dst: &mut bool, v: &str) {
+    let is = |words: [&str; 4]| words.iter().any(|w| v.eq_ignore_ascii_case(w));
+    if is(["1", "true", "on", "yes"]) {
+        *dst = true;
+    } else if is(["0", "false", "off", "no"]) {
+        *dst = false;
+    }
 }
 
 /// A knob's value, or `default` when it is not a finite number. "NaN" parses as a float
@@ -249,6 +278,17 @@ fn one_line(v: &str) -> String {
     v.replace('\n', " ")
 }
 
+/// Adds a line of a setting this version does not know, unless its key is not one Goby would
+/// write or there are too many.
+fn keep(dst: &mut String, key: &str, v: &str) {
+    let named = !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if named && dst.len() + key.len() + v.len() + 2 <= UNKNOWN_MAX {
+        for part in [key, "=", v, "\n"] {
+            dst.push_str(part);
+        }
+    }
+}
+
 /// Replaces a text value in place.
 #[inline(never)]
 fn set(dst: &mut String, v: &str) {
@@ -322,6 +362,20 @@ fn fixed(buf: &mut [u8; 48], mut n: u64, places: usize) -> &str {
     std::str::from_utf8(&buf[i..]).unwrap_or_default()
 }
 
+/// Tries up to `times` times, 20 ms apart, while a file is there but does not open. An antivirus
+/// or a sync client looks into a file that has just changed and keeps others out meanwhile.
+fn retry<T>(times: usize, mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut result = attempt();
+    for _ in 1..times {
+        if !result.as_ref().is_err_and(|e| e.kind() != io::ErrorKind::NotFound) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        result = attempt();
+    }
+    result
+}
+
 #[cfg(windows)]
 fn path() -> Option<String> {
     Settings::dir().map(|d| format!("{d}\\settings.ini"))
@@ -347,30 +401,38 @@ impl Settings {
                 "output" => set(&mut s.output, v),
                 "voice" => {
                     set(&mut s.voice, v);
+                    s.voice.make_ascii_lowercase();
                     has_voice = true;
                 }
                 "semitones" => s.semitones = number(v, s.semitones, -12.0, 12.0),
                 "volume" => s.volume = number(v, s.volume, 0.0, 2.0),
-                "monitor" => s.monitor = v == "1",
-                "enabled" => s.enabled = v != "0",
+                "monitor" => switch(&mut s.monitor, v),
+                "enabled" => switch(&mut s.enabled, v),
                 "mic_gain_db" => s.mic_gain_db = number(v, s.mic_gain_db, -12.0, 24.0),
-                "gate" => s.gate = v == "1",
+                "gate" => switch(&mut s.gate, v),
                 "gate_db" => s.gate_db = number(v, s.gate_db, -80.0, -10.0),
-                "exclusive_mic" => s.exclusive = v == "1",
+                "exclusive_mic" => switch(&mut s.exclusive, v),
                 "routed" => list(&mut s.routed, v),
                 "unroute" => list(&mut s.unroute, v),
-                "cable_named_tried" => s.cable_named_tried = v == "1",
-                "tray" => s.tray = v != "0",
-                "tray_told" => s.tray_told = v == "1",
-                "hotkeys" => s.hotkeys = v != "0",
+                "cable_named_tried" => switch(&mut s.cable_named_tried, v),
+                "tray" => switch(&mut s.tray, v),
+                "tray_told" => switch(&mut s.tray_told, v),
+                "hotkeys" => switch(&mut s.hotkeys, v),
                 "favorites" => list(&mut s.favorites, v),
                 "presets" => presets(&mut s.presets, v),
-                "updates" => s.updates = v != "0",
+                "updates" => switch(&mut s.updates, v),
                 "update_checked" => s.update_checked = whole(v).unwrap_or(0),
                 "dry_mix" => s.dry_mix = number(v, s.dry_mix, 0.0, 1.0),
-                "lang" if crate::lang::find(v).is_some() => set(&mut s.lang, v),
+                "lang" => {
+                    let code = v.to_ascii_lowercase();
+                    if crate::lang::find(&code).is_some() {
+                        s.lang = code;
+                    }
+                }
                 "window" => placement(&mut s.window, v),
-                _ => {}
+                // Keys of old versions that nothing reads any more.
+                "exclusive" | "preset" => {}
+                key => keep(&mut s.unknown, key, v),
             }
         }
         // Files from before the voice catalog stored an absolute pitch per preset; as an
@@ -383,7 +445,7 @@ impl Settings {
 
     pub fn render(&self) -> String {
         format!(
-            "input={}\noutput={}\nvoice={}\nsemitones={}\nvolume={}\nmonitor={}\nenabled={}\nmic_gain_db={}\ngate={}\ngate_db={}\ndry_mix={}\nexclusive_mic={}\nrouted={}\nunroute={}\ncable_named_tried={}\ntray={}\ntray_told={}\nhotkeys={}\nfavorites={}\npresets={}\nupdates={}\nupdate_checked={}\nlang={}\nwindow={}\n",
+            "input={}\noutput={}\nvoice={}\nsemitones={}\nvolume={}\nmonitor={}\nenabled={}\nmic_gain_db={}\ngate={}\ngate_db={}\ndry_mix={}\nexclusive_mic={}\nrouted={}\nunroute={}\ncable_named_tried={}\ntray={}\ntray_told={}\nhotkeys={}\nfavorites={}\npresets={}\nupdates={}\nupdate_checked={}\nlang={}\nwindow={}\n{}",
             one_line(&self.input),
             one_line(&self.output),
             one_line(&self.voice),
@@ -418,6 +480,7 @@ impl Settings {
             self.update_checked,
             self.lang,
             self.window.map_or(String::new(), |p| format!("{},{},{},{},{}", p.x, p.y, p.w, p.h, p.maximized as u8)),
+            self.unknown,
         )
     }
 
@@ -436,9 +499,22 @@ impl Settings {
         }
     }
 
+    /// The settings from what reading the file gave: the defaults when there is none yet.
+    fn from_file(read: io::Result<Vec<u8>>) -> Settings {
+        match read {
+            Ok(bytes) => Settings::parse_bytes(&bytes),
+            Err(e) => Settings { unread: e.kind() != io::ErrorKind::NotFound, ..Settings::default() },
+        }
+    }
+
+    /// What to write to the file, if it may be replaced.
+    fn to_file(&self) -> Option<String> {
+        (!self.unread).then(|| self.render())
+    }
+
     #[cfg(windows)]
     pub fn load() -> Settings {
-        path().and_then(|p| files::read(&p)).map_or_else(Settings::default, |b| Settings::parse_bytes(&b))
+        path().map_or_else(Settings::default, |p| Settings::from_file(retry(25, || files::contents(&p))))
     }
 
     #[cfg(windows)]
@@ -452,10 +528,11 @@ impl Settings {
     /// fails part way, on a full disk for one, leaves no temp file either.
     #[cfg(windows)]
     fn save_in(&self, dir: &str) {
+        let Some(text) = self.to_file() else { return };
         let _ = files::create_dirs(dir);
         let p = format!("{dir}\\settings.ini");
         let tmp = format!("{p}.tmp");
-        if !files::write(&tmp, self.render().as_bytes()) || files::rename(&tmp, &p).is_err() {
+        if !files::write(&tmp, text.as_bytes()) || retry(4, || files::rename(&tmp, &p)).is_err() {
             files::remove_file(&tmp);
         }
     }
@@ -476,6 +553,35 @@ mod tests {
         assert!(!crate::files::exists(&format!("{dir}\\settings.ini.tmp")));
         assert!(crate::files::exists(&format!("{dir}\\settings.ini")));
         crate::files::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_that_does_not_open_is_not_replaced_by_the_defaults() {
+        let locked = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let s = Settings::from_file(Err(locked()));
+        assert_eq!(s.to_file(), None, "favorites, saved voices and programs would be gone");
+        assert_eq!(Settings { unread: false, ..s }, Settings::default());
+
+        let first = Settings::from_file(Err(io::ErrorKind::NotFound.into()));
+        assert_eq!(first.to_file(), Some(Settings::default().render()), "a first start saves");
+        let read = Settings::from_file(Ok(b"voice=demon\n".to_vec()));
+        assert_eq!(read.to_file(), Some(Settings { voice: "demon".into(), ..Settings::default() }.render()));
+    }
+
+    #[test]
+    fn a_file_that_opens_a_moment_later_is_waited_for() {
+        let tries = |opens_at: usize, kind: io::ErrorKind| {
+            let mut n = 0;
+            let result = retry(4, || {
+                n += 1;
+                if n == opens_at { Ok(n) } else { Err(kind.into()) }
+            });
+            (result.ok(), n)
+        };
+        assert_eq!(tries(1, io::ErrorKind::PermissionDenied), (Some(1), 1));
+        assert_eq!(tries(3, io::ErrorKind::PermissionDenied), (Some(3), 3));
+        assert_eq!(tries(9, io::ErrorKind::PermissionDenied), (None, 4));
+        assert_eq!(tries(3, io::ErrorKind::NotFound), (None, 1), "no file yet is an answer");
     }
 
     #[test]
@@ -508,6 +614,8 @@ mod tests {
             update_checked: 1_794_000_000,
             lang: "ru".into(),
             window: Some(Placement { x: -1500, y: 40, w: 1000, h: 720, maximized: true }),
+            unknown: "future=1\n".into(),
+            unread: false,
         };
         assert_eq!(Settings::parse(&s.render()), s);
     }
@@ -522,6 +630,14 @@ mod tests {
         let text = s.render();
         assert!(text.contains("\nrouted=my%2C app.exe,100%25.exe,%252c.exe\n"), "{text}");
         assert_eq!(Settings::parse(&text), s);
+        assert_eq!(Settings::parse(&text.replace("%2C", "%2c")), s, "written by hand");
+    }
+
+    #[test]
+    fn a_name_listed_twice_is_kept_once_where_it_came_first() {
+        let s = Settings::parse("routed=cs2.exe,obs64.exe,CS2.exe,cs2.exe\nfavorites=robot,demon,Robot\n");
+        assert_eq!(s.routed, ["cs2.exe", "obs64.exe"]);
+        assert_eq!(s.favorites, ["robot", "demon"]);
     }
 
     #[test]
@@ -557,6 +673,28 @@ mod tests {
     }
 
     #[test]
+    fn settings_of_a_newer_version_are_saved_again() {
+        let s = Settings::parse("voice=demon\nreverb = 0.5, wide\nhotkey_mute=Ctrl+M\nvolume=1.5\n");
+        assert_eq!((s.voice.as_str(), s.volume), ("demon", 1.5));
+        let text = s.render();
+        assert!(text.ends_with("\nreverb=0.5, wide\nhotkey_mute=Ctrl+M\n"), "{text}");
+        assert_eq!(Settings::parse(&text).render(), text, "and not once more at every save");
+        // A key that went out of use, and lines that are no setting.
+        let s = Settings::parse("preset=1\nexclusive=1\n=1\n# note = 1\n\0\0=1\nnoise\nlang=xx\n");
+        assert_eq!(s, Settings::default());
+    }
+
+    #[test]
+    fn only_so_much_of_what_is_not_known_is_kept() {
+        let many: String = (0..10_000).map(|i| format!("key{i}=value\n")).collect();
+        let s = Settings::parse(&format!("huge={}\n{many}voice=demon\n", "x".repeat(1 << 20)));
+        assert_eq!(s.voice, "demon");
+        assert!(s.unknown.starts_with("key0=value\nkey1=value\n") && s.unknown.ends_with("=value\n"));
+        assert!((UNKNOWN_MAX - 20..=UNKNOWN_MAX).contains(&s.unknown.len()), "{}", s.unknown.len());
+        assert_eq!(Settings::parse(&s.render()), s);
+    }
+
+    #[test]
     fn old_files_give_the_mic_back() {
         // Up to 0.3.0 exclusive mode was on by default, which kept every other program
         // off the microphone; a file saved then must not carry that on.
@@ -581,6 +719,15 @@ mod tests {
             let s = Settings::parse(text);
             assert_eq!((s.voice.as_str(), s.semitones), ("robot", 3.0), "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_voice_is_found_whatever_its_case() {
+        let s = Settings::parse("voice=Demon\nfavorites=Demon\npresets=Demon:1:0:1\n");
+        assert_eq!(
+            (s.voice.as_str(), s.favorites[0].as_str(), s.presets[0].voice.as_str()),
+            ("demon", "demon", "demon")
+        );
     }
 
     #[test]
@@ -650,6 +797,7 @@ mod tests {
     #[test]
     fn a_language_goby_does_not_have_is_auto() {
         assert_eq!(Settings::parse("lang=en\n").lang, "en");
+        assert_eq!(Settings::parse("lang=RU\n").lang, "ru");
         assert_eq!(Settings::parse("lang=xx\n").lang, "auto");
         assert_eq!(Settings::parse("lang=auto\n").lang, "auto");
         assert_eq!(Settings::parse("").lang, "auto");
@@ -824,6 +972,35 @@ mod tests {
     }
 
     #[test]
+    fn switches_read_the_usual_words_and_anything_else_is_the_default() {
+        let all = |word: &str| {
+            let keys = [
+                "monitor",
+                "enabled",
+                "gate",
+                "exclusive_mic",
+                "cable_named_tried",
+                "tray",
+                "tray_told",
+                "hotkeys",
+                "updates",
+            ];
+            let s = Settings::parse(&keys.map(|k| format!("{k}={word}\n")).concat());
+            let Settings { monitor, enabled, gate, exclusive, cable_named_tried, .. } = s;
+            [monitor, enabled, gate, exclusive, cable_named_tried, s.tray, s.tray_told, s.hotkeys, s.updates]
+        };
+        for word in ["1", "true", "On", "YES"] {
+            assert_eq!(all(word), [true; 9], "{word}");
+        }
+        for word in ["0", "False", "off", "no"] {
+            assert_eq!(all(word), [false; 9], "{word}");
+        }
+        for word in ["", "2", "-1", "maybe"] {
+            assert_eq!(all(word), [false, true, false, false, false, true, false, true, true], "{word:?}");
+        }
+    }
+
+    #[test]
     fn junk_falls_back_to_defaults() {
         let s = Settings::parse("semitones=banana\nvolume=99\nnoise");
         assert_eq!(s.semitones, Settings::default().semitones);
@@ -913,6 +1090,8 @@ mod tests {
             update_checked: 1_794_000_000,
             lang: "ru".into(),
             window: Some(Placement { x: -1500, y: 40, w: 1000, h: 720, maximized: true }),
+            unknown: "future=1\n".into(),
+            unread: false,
         }
     }
 

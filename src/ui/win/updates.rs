@@ -7,25 +7,30 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, PostMessageW, SW_SHOWNORMAL, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsWindowVisible, KillTimer, PostMessageW, SW_SHOWNORMAL, SetTimer, WM_APP,
+};
 use windows::core::{HSTRING, w};
 
 use super::desktop::Desktop;
 use super::{Win, tray};
+use crate::host::Host;
 use crate::install;
 use crate::lang::tr;
-use crate::manifest::due;
+use crate::manifest::{due, retry_after};
 use crate::settings::Settings;
 use crate::ui::Updating;
-use crate::update::{self, Manifest};
+use crate::update::{self, Checked};
 
 /// Sent by the background threads when a check or a download has finished.
 pub(super) const WM_UPDATE_CHECKED: u32 = WM_APP + 3;
 pub(super) const WM_UPDATE_READY: u32 = WM_APP + 4;
+/// The window timer that a check put off waits on; timer 1 is the window's frames.
+pub(super) const CHECK_TIMER: usize = 2;
 
 #[derive(Default)]
 pub struct Inbox {
-    checked: Option<Option<Manifest>>,
+    checked: Option<Checked>,
     downloaded: Option<Option<(String, File)>>,
 }
 
@@ -44,9 +49,17 @@ fn in_background(hwnd: HWND, msg: u32, work: Box<dyn FnOnce() + Send>) {
     }));
 }
 
-/// Starts the daily check, a little after start-up so it never competes with the audio.
+/// Starts the daily check, or puts it off by `delay`, as after start-up so it never competes
+/// with the audio. The timer asks here again, so a check switched off meanwhile is not made.
 pub(super) fn check(host: &mut Desktop, settings: &Settings, delay: Duration) {
+    unsafe {
+        let _ = KillTimer(Some(host.hwnd), CHECK_TIMER);
+    }
     if !settings.updates || !due(now(), settings.update_checked) {
+        return;
+    }
+    if !delay.is_zero() {
+        unsafe { SetTimer(Some(host.hwnd), CHECK_TIMER, delay.as_millis() as u32, None) };
         return;
     }
     let inbox = host.inbox.clone();
@@ -54,7 +67,6 @@ pub(super) fn check(host: &mut Desktop, settings: &Settings, delay: Duration) {
         host.hwnd,
         WM_UPDATE_CHECKED,
         Box::new(move || {
-            std::thread::sleep(delay);
             let found = update::check();
             if let Ok(mut inbox) = inbox.lock() {
                 inbox.checked = Some(found);
@@ -87,9 +99,17 @@ pub(super) fn install(host: &mut Desktop) {
 impl Win {
     pub(super) fn update_checked(&mut self) {
         let Some(found) = self.host.inbox.lock().ok().and_then(|mut i| i.checked.take()) else { return };
+        // Asked before the network was up: ask again shortly, not a day later.
+        if found == Checked::Unanswered {
+            let delay = retry_after(self.host.unanswered);
+            self.host.unanswered += 1;
+            self.host.check_for_update(&self.settings, delay);
+            return;
+        }
+        self.host.unanswered = 0;
         self.settings.update_checked = now();
         self.settings.save();
-        let Some(m) = found else { return };
+        let Checked::Newer(m) = found else { return };
         let hidden = unsafe { !IsWindowVisible(self.host.hwnd).as_bool() };
         if hidden && self.host.tray_icon {
             let title = format!("Goby {}", update::show(m.version));
@@ -104,14 +124,13 @@ impl Win {
     /// its place and starts it again; the file stays locked against writes until then.
     pub(super) fn update_ready(&mut self) {
         let Some(done) = self.host.inbox.lock().ok().and_then(|mut i| i.downloaded.take()) else { return };
-        let Some((path, lock)) = done else {
+        // The lock goes at the end of the closure, once the installer has started.
+        let started = done
+            .is_some_and(|(path, _lock)| install::launch(&HSTRING::from(path), "--install --run", None, SW_SHOWNORMAL));
+        if !started {
             self.updating = Updating::Failed;
             self.dirty = true;
-            return;
-        };
-        let exe = HSTRING::from(path.as_str());
-        install::launch(&exe, "--install --run", None, SW_SHOWNORMAL);
-        drop(lock);
+        }
     }
 }
 

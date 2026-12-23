@@ -3,6 +3,8 @@
 //! Nothing here calls Windows, so the rules sit apart from the signature check and the
 //! fetching, which stay in update.rs.
 
+use std::time::Duration;
+
 use crate::settings::whole;
 
 /// Larger than any real manifest; a host sending more is not trusted with it.
@@ -19,6 +21,19 @@ pub struct Manifest {
     pub sha256: [u8; 32],
     /// Where the executable can be downloaded, tried in order.
     pub urls: Vec<String>,
+}
+
+impl Manifest {
+    /// The executable from the first address that serves the right one: `get` downloads an
+    /// address and `hash` is a file's SHA-256. A host with a wrong file is passed over like
+    /// one that is down.
+    pub fn first_right(
+        &self,
+        get: impl FnMut(&String) -> Option<Vec<u8>>,
+        hash: impl Fn(&[u8]) -> Option<[u8; 32]>,
+    ) -> Option<Vec<u8>> {
+        self.urls.iter().filter_map(get).find(|b| b.len() as u64 == self.size && hash(b) == Some(self.sha256))
+    }
 }
 
 /// A number as the release is written: digits only, and no leading zero before another digit.
@@ -97,10 +112,36 @@ pub fn due(now: u64, last: u64) -> bool {
     now < last || now - last >= EVERY
 }
 
+/// How long to wait before asking again after `tries` checks in a row that nobody answered:
+/// a minute, then twice as long each time, up to a day.
+pub fn retry_after(tries: u32) -> Duration {
+    Duration::from_secs((60 << tries.min(11)).min(EVERY))
+}
+
 /// The newest of `found` that is newer than `current`. A release equal to the running one is
 /// not an update, and an older one, as a replayed manifest would offer, is ignored.
 pub fn newest(found: impl IntoIterator<Item = Manifest>, current: Version) -> Option<Manifest> {
     found.into_iter().filter(|m| m.version > current).max_by_key(|m| m.version)
+}
+
+/// What asking the hosts for a newer release came to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Checked {
+    /// No host gave a signed manifest, as when the network is not up yet. Nothing was checked,
+    /// so this must not count as the day's check.
+    Unanswered,
+    /// The running version is the newest one.
+    UpToDate,
+    Newer(Manifest),
+}
+
+/// What the hosts' answers say; a host that gave no signed manifest answers `None`.
+pub fn weigh(answers: impl IntoIterator<Item = Option<Manifest>>, current: Version) -> Checked {
+    let found: Vec<Manifest> = answers.into_iter().flatten().collect();
+    if found.is_empty() {
+        return Checked::Unanswered;
+    }
+    newest(found, current).map_or(Checked::UpToDate, Checked::Newer)
 }
 
 #[cfg(test)]
@@ -142,6 +183,24 @@ mod tests {
         assert!(parse(&with("size 1000", "size 999999999")).is_none());
         assert!(parse(&with(SHA, "abc")).is_none());
         assert!(parse("goby update\nversion 1.2.3\nsize 10\nsha256 00\n").is_none());
+    }
+
+    #[test]
+    fn a_host_with_a_wrong_file_is_passed_over() {
+        // Stands in for SHA-256: thirty-two times the first byte.
+        let hash = |b: &[u8]| b.first().map(|b| [*b; 32]);
+        let hosts = ["https://down.test/a", "https://short.test/a", "https://other.test/a", "https://right.test/a"];
+        let mut m = Manifest { version: (1, 2, 3), size: 4, sha256: [7; 32], urls: hosts.map(String::from).to_vec() };
+        let serve = |url: &String| match url.as_str() {
+            "https://down.test/a" => None,
+            "https://short.test/a" => Some(vec![7; 3]),
+            "https://other.test/a" => Some(vec![8; 4]),
+            _ => Some(vec![7; 4]),
+        };
+        assert_eq!(m.first_right(serve, hash), Some(vec![7; 4]));
+        assert_eq!(m.first_right(serve, |_| None), None, "a hash that was not computed matches nothing");
+        m.urls.pop();
+        assert_eq!(m.first_right(serve, hash), None);
     }
 
     #[test]
@@ -252,6 +311,26 @@ mod tests {
         assert_eq!(newest(found, now).map(|m| m.version), Some((1, 3, 0)));
         assert_eq!(newest([at("0.10.0"), at("0.9.9")], (0, 9, 9)).map(|m| m.version), Some((0, 10, 0)));
         assert!(newest(Vec::new(), now).is_none());
+    }
+
+    #[test]
+    fn a_check_that_reached_nobody_is_told_from_one_that_found_nothing_newer() {
+        let at = |v: &str| parse(&with("version 1.2.3", &format!("version {v}")));
+        let now = (1, 2, 3);
+        assert_eq!(weigh([None, None], now), Checked::Unanswered);
+        assert_eq!(weigh([], now), Checked::Unanswered);
+        assert_eq!(weigh([at("1.2.3"), None], now), Checked::UpToDate, "one host is enough");
+        assert_eq!(weigh([None, at("1.2.2")], now), Checked::UpToDate, "an older release is an answer too");
+        assert_eq!(weigh([None, at("1.2.4")], now), Checked::Newer(at("1.2.4").unwrap()));
+    }
+
+    #[test]
+    fn an_unanswered_check_is_repeated_soon_and_then_less_and_less_often() {
+        let minutes = |tries: u32| retry_after(tries).as_secs() / 60;
+        assert_eq!([0, 1, 2, 6].map(minutes), [1, 2, 4, 64]);
+        for tries in [11, 63, 64, u32::MAX] {
+            assert_eq!(retry_after(tries).as_secs(), EVERY, "after {tries} tries");
+        }
     }
 
     /// The release writes the version from Cargo.toml and the size from the file's length, both
