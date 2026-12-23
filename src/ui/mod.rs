@@ -271,6 +271,8 @@ pub struct App<H: Host> {
     outputs: Vec<Endpoint>,
     input: usize,
     output: usize,
+    /// The voice that plays. `settings.voice` names it too, except while it stands in for one
+    /// this version does not have, which is kept until another is picked.
     voice: usize,
     shelf: Shelf,
     /// The advanced microphone settings are unfolded.
@@ -632,8 +634,7 @@ impl<H: Host> App<H> {
     }
 
     fn apply(&mut self) {
-        let s = &mut self.settings;
-        s.voice = voices::ALL[self.voice].id.to_string();
+        let s = &self.settings;
         self.host.voice(self.voice, s.semitones, s.volume);
         self.host.mic(s.mic_gain_db, s.gate.then_some(s.gate_db), s.dry_mix, s.enabled);
         self.dirty = true;

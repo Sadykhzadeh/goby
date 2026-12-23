@@ -76,6 +76,7 @@ impl<H: Host> App<H> {
                 self.settings.volume = preset.volume;
             }
         }
+        self.settings.voice = voices::ALL[self.voice].id.to_string();
         if wake {
             self.settings.enabled = true;
         }

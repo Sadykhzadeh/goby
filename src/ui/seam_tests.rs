@@ -1006,3 +1006,17 @@ fn a_press_beside_the_scrollbar_s_thumb_goes_a_page_that_way() {
     app.up();
     assert_eq!(app.gallery_scroll.value, 0.0);
 }
+
+#[test]
+fn a_voice_only_a_newer_goby_knows_is_kept_until_another_is_picked() {
+    let (mut app, _) = window(Settings { voice: "nobody".into(), ..demo::settings() }, false, WIDTH);
+    assert_eq!(voices::ALL[app.voice].id, "minion", "something plays meanwhile");
+    app.flip(Switch::Gate);
+    app.set_knob(Knob::Volume, 1.5);
+    assert_eq!(app.settings.voice, "nobody", "a save gave the choice away");
+    app.shelf = Shelf::All;
+    app.draw(&Record::default());
+    let tile = hit(&app, Hit::Tile(app.voice));
+    click(&mut app, tile, false);
+    assert_eq!(app.settings.voice, "minion", "picked, though it was playing already");
+}
