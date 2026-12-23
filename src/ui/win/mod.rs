@@ -413,6 +413,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 app.up();
                 LRESULT(0)
             }
+            // Alt+Tab or a UAC prompt took the mouse during a drag, and the button's release with
+            // it. After `up` has let go of the mouse itself there is no drag left to end.
+            WM_CAPTURECHANGED if lp.0 != hwnd.0 as isize => {
+                app.up();
+                LRESULT(0)
+            }
             WM_MOUSEWHEEL => {
                 let mut p = POINT { x: (lp.0 & 0xffff) as i16 as i32, y: ((lp.0 >> 16) & 0xffff) as i16 as i32 };
                 let _ = ScreenToClient(hwnd, &mut p);
