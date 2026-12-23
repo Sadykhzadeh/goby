@@ -529,9 +529,13 @@ impl<H: Host> App<H> {
             self.scroll_page(by);
             return KeyAction::Handled;
         }
-        // The chosen voice's star, as its tile's star button or a right click gives it.
+        // The star of the chosen tile: a catalog voice's goes on or off, and a saved voice leaves
+        // Favorites, as with its × button. It plays on, so it can be saved again.
         if key == Key::Star {
-            self.toggle_favorite(self.voice);
+            match self.current() {
+                Fav::Preset(p) if self.shelf == Shelf::Favorites => self.drop_preset(p),
+                _ => self.toggle_favorite(self.voice),
+            }
             return KeyAction::Handled;
         }
         // On another control the rest would pick a voice, and lose the pitch, out of sight. One

@@ -928,3 +928,24 @@ fn a_key_held_down_on_a_program_moves_that_one_only() {
     hold(&mut app, Hit::Offer(0));
     assert_eq!(app.settings.routed, ["discord.exe", "zoom.exe", &first]);
 }
+
+#[test]
+fn s_on_a_saved_voice_takes_that_one_out_of_favorites() {
+    let s = Settings { voice: "demon".into(), semitones: 2.0, ..with_saved_voices() };
+    let (mut app, _) = window(s, false, WIDTH);
+    let starred = app.settings.favorites.clone();
+    assert_eq!((app.shelf, app.current()), (Shelf::Favorites, Fav::Preset(1)));
+    app.key(Key::Star);
+    assert_eq!(app.settings.presets.iter().map(|p| p.semitones).collect::<Vec<_>>(), [1.0, 3.0, 4.0]);
+    assert_eq!(app.settings.favorites, starred, "the catalog's Demon is another tile");
+    // It plays on and the header offers to save it, so a slip costs nothing.
+    assert_eq!(app.settings.semitones, 2.0);
+    app.draw(&Record::default());
+    tab_to(&mut app, Hit::SavePreset);
+    app.key(Key::Enter);
+    assert_eq!(app.settings.presets.last().map(|p| p.semitones), Some(2.0));
+    // On another shelf the chosen tile is the catalog voice, and the star is that one's.
+    app.shelf = Shelf::All;
+    app.key(Key::Star);
+    assert_eq!((app.settings.presets.len(), app.settings.favorites.len()), (4, starred.len() - 1));
+}
