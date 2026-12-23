@@ -7,9 +7,10 @@ use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDL
 use windows::Win32::Storage::FileSystem::{
     CREATE_ALWAYS, CopyFileW, CreateDirectoryW, CreateFileW, DeleteFileW, FILE_ATTRIBUTE_DIRECTORY,
     FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_CREATION_DISPOSITION, FILE_SHARE_DELETE, FILE_SHARE_MODE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FindClose, FindFirstFileW, FindNextFileW, GetFileAttributesExW,
-    GetFileAttributesW, GetFileExInfoStandard, GetTempPathW, INVALID_FILE_ATTRIBUTES, MOVEFILE_REPLACE_EXISTING,
-    MoveFileExW, OPEN_EXISTING, ReadFile, RemoveDirectoryW, WIN32_FILE_ATTRIBUTE_DATA, WIN32_FIND_DATAW, WriteFile,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FindClose, FindFirstFileW, FindNextFileW, FlushFileBuffers,
+    GetFileAttributesExW, GetFileAttributesW, GetFileExInfoStandard, GetTempPathW, INVALID_FILE_ATTRIBUTES,
+    MOVEFILE_REPLACE_EXISTING, MoveFileExW, OPEN_EXISTING, ReadFile, RemoveDirectoryW, WIN32_FILE_ATTRIBUTE_DATA,
+    WIN32_FIND_DATAW, WriteFile,
 };
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::core::HSTRING;
@@ -168,7 +169,8 @@ pub fn read(path: &str) -> Option<Vec<u8>> {
     contents(path).ok()
 }
 
-/// Creates or replaces `path` with `data`.
+/// Creates or replaces `path` with `data`, and returns once it is on the disk: a file renamed
+/// into place before that can be empty or all zeros after a power cut.
 pub fn write(path: &str, data: &[u8]) -> bool {
     let Ok(file) = File::open(path, GENERIC_WRITE.0, SHARE_ALL, CREATE_ALWAYS) else { return false };
     let mut rest = data;
@@ -179,7 +181,7 @@ pub fn write(path: &str, data: &[u8]) -> bool {
         }
         rest = &rest[n as usize..];
     }
-    true
+    unsafe { FlushFileBuffers(file.0) }.is_ok()
 }
 
 #[cfg(test)]
