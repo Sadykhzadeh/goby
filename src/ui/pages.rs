@@ -107,6 +107,11 @@ impl<H: Host> App<H> {
                 let (title, desc) = (tr!("programs.step3"), tr!("programs.step3.desc"));
                 self.row_card(g, &mut y, Hit::None, Icon::Step(3, false), title, desc);
             }
+            // The voice does not run at all.
+            Some((_, record)) if !self.healthy => {
+                let (name, status) = (short(&record.name).to_string(), self.status.clone());
+                self.row_card(g, &mut y, Hit::ChooseDevice, glyph::MIC, &name, &status);
+            }
             // The cable is there and the voice goes elsewhere: say where, and lead to the choice.
             Some((play, record)) if self.aside().is_some() => {
                 let out = self.aside().map_or("", |e| short(&e.name));
@@ -133,7 +138,7 @@ impl<H: Host> App<H> {
             *y += 28.0;
         };
         section(g, &mut y, tr!("programs.chosen"));
-        let aside = self.aside().is_some();
+        let silent = self.cable.is_some() && !self.healthy || self.aside().is_some();
         for i in 0..self.settings.routed.len() {
             let exe = self.settings.routed[i].clone();
             let talking = self.app_live.get(i).copied().unwrap_or(false);
@@ -142,7 +147,7 @@ impl<H: Host> App<H> {
                 // Recording, but from a real mic: it chose one in its own settings, and only
                 // switching that to Default lets Windows hand it Goby.
                 (_, false, Some(mic)) => trf!("programs.elsewhere", &[("mic", &mic)]),
-                _ if aside => tr!("programs.aside").into(),
+                _ if silent => tr!("programs.aside").into(),
                 (_, true, _) => tr!("programs.live").into(),
                 (AppState::OnGoby, ..) => tr!("programs.on").into(),
                 (AppState::Waiting, ..) => tr!("programs.waiting").into(),
@@ -271,6 +276,8 @@ impl<H: Host> App<H> {
             // Not a stop for Tab: the rail's own item goes to the same page, and with one
             // control listed twice Tab would go back to the first and round again.
             self.hits.push((line_r, to));
+        } else if !self.healthy {
+            self.hits.push((line_r, Hit::ChooseDevice));
         }
 
         match aside {

@@ -1064,3 +1064,21 @@ fn what_is_wrong_with_a_device_is_shown_whole() {
         }
     }
 }
+
+#[test]
+fn while_the_voice_does_not_run_no_program_is_said_to_hear_it() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.shown = true;
+    open(&mut app, Page::Programs);
+    assert!(drawn(&mut app).iter().any(|t| t == "Hearing Goby right now"));
+    app.host.faults.refuse = Some(tr!("error.in_use"));
+    app.host.faults.lost = true;
+    wait(&mut app, 5);
+    let texts = drawn(&mut app);
+    assert!(texts.iter().any(|t| t == tr!("error.in_use")), "{texts:?}");
+    assert_eq!(texts.iter().filter(|t| *t == tr!("programs.aside")).count(), 2, "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Hearing Goby right now" || t == "Running, hears Goby"), "{texts:?}");
+    app.host.faults.refuse = None;
+    wait(&mut app, 5);
+    assert!(drawn(&mut app).iter().any(|t| t == "Hearing Goby right now"));
+}
