@@ -3,7 +3,7 @@
 //! long a sound takes to come and go is in milliseconds, and holds down to 8 kHz.
 
 use goby_dsp::dsp::{Recipe, Voice};
-use goby_dsp::fx::{Biquad, Shape};
+use goby_dsp::fx::{Biquad, Noise, Shape};
 use goby_dsp::mic::Mic;
 
 #[path = "support/voices.rs"]
@@ -210,5 +210,24 @@ fn the_noise_gate_closes_in_the_same_time_at_every_rate() {
     for rate in [8_000, 44_100, 96_000, 192_000] {
         let got = close_ms(rate);
         assert!((got - want).abs() < 2.0, "closes in {got} ms at {rate} Hz, in {want} at 48 kHz");
+    }
+}
+
+#[test]
+fn a_reverb_tail_darkens_as_fast_at_every_rate() {
+    let recipe = Recipe { reverb_size: 0.95, reverb_damp: 0.45, reverb_mix: 0.5, ..Recipe::DRY };
+    // How many decibels a second the tail loses around 4 kHz, where the damping works.
+    let loss = |rate: u32| {
+        let mut noise = Noise::default();
+        let mut band = Biquad::new(Shape::Band, rate as f32, 4000.0, 3.0);
+        let x: Vec<f32> = (0..rate).map(|i| if i < rate / 5 { band.process(noise.next()) } else { 0.0 }).collect();
+        let out = run(&recipe, rate, &x, 480);
+        let level = |s: f32| rms(&out[(s * rate as f32) as usize..((s + 0.1) * rate as f32) as usize]);
+        20.0 * (level(0.25) / level(0.45)).log10() / 0.2
+    };
+    let want = loss(48_000);
+    for rate in [44_100, 96_000] {
+        let got = loss(rate);
+        assert!((got / want - 1.0).abs() < 0.15, "{got} dB a second at {rate} Hz, {want} at 48 kHz");
     }
 }

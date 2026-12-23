@@ -431,6 +431,8 @@ pub struct Voice {
     gain_ramp: f32,
     /// `tanh` of the recipe's drive, floored, which the saturator divides by on every sample.
     drive_norm: f32,
+    /// The recipe's reverb damping, a factor per sample at 48 kHz, as the one for this rate.
+    damp: f32,
     shifters: [PitchShifter; 3],
     former: FormantShifter,
     /// How far `tune` last moved the pitch to reach a note; held while nobody speaks.
@@ -477,6 +479,7 @@ impl Voice {
             gain_now: 1.0,
             gain_ramp: 1.0 - (-1.0 / (0.01 * sr)).exp(),
             drive_norm: 1e-3,
+            damp: 0.0,
             shifters: std::array::from_fn(|_| PitchShifter::new(sample_rate)),
             former: FormantShifter::new(sample_rate),
             bend: 1.0,
@@ -519,6 +522,7 @@ impl Voice {
         self.drive_norm = new.drive.tanh().max(1e-3);
         self.tone = self.next_tone;
         let sr = self.sample_rate;
+        self.damp = new.reverb_damp.powf(48_000.0 / sr);
         if new.highpass_hz > 0.0 {
             self.highpass = Biquad::new(Shape::High, sr, new.highpass_hz, 0.707);
         }
@@ -744,7 +748,7 @@ impl Voice {
             }
             if r.reverb_mix > 0.0 {
                 x = x * (1.0 - r.reverb_mix * 0.3)
-                    + self.reverb.process(x, r.reverb_size, r.reverb_damp) * r.reverb_mix * 2.0;
+                    + self.reverb.process(x, r.reverb_size, self.damp) * r.reverb_mix * 2.0;
             }
             self.gain_now += (self.volume - self.gain_now) * self.gain_ramp;
             // Soft limit so a loud scream never clips hard in voice chat.
