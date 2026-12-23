@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
 use windows::Win32::System::Com::{
@@ -450,6 +450,8 @@ fn friendly(e: windows::core::Error) -> String {
     match e.code() {
         AUDCLNT_E_DEVICE_IN_USE => tr!("error.in_use").into(),
         AUDCLNT_E_DEVICE_INVALIDATED => tr!("error.unplugged").into(),
+        // What opening a microphone comes to while Windows' privacy page keeps it from programs.
+        E_ACCESSDENIED => tr!("error.denied").into(),
         _ => trf!("error.audio", &[("message", &e.message())]),
     }
 }
@@ -638,6 +640,9 @@ mod tests {
         let (ready, shared) = fake(|_| Err(AUDCLNT_E_DEVICE_IN_USE.into()));
         assert_eq!(ready.wait(1, Duration::from_secs(1)), Err(tr!("error.in_use").into()));
         assert!(!shared.failed.load(Relaxed));
+
+        let (ready, _) = fake(|_| Err(E_ACCESSDENIED.into()));
+        assert_eq!(ready.wait(1, Duration::from_secs(1)), Err(tr!("error.denied").into()));
 
         let e = windows::core::Error::from(windows::Win32::Foundation::E_FAIL);
         let (ready, _) = fake(move |_| Err(e));

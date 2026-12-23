@@ -34,6 +34,7 @@ error.no_answer = The audio device did not respond. Check its connection, then c
 error.in_use = Another program holds the device exclusively. Close it and try again
 error.unplugged = The device was unplugged. Plug it back in, then choose it again under Settings > Microphone > Device
 error.audio = Audio error: {message}
+error.denied = Windows blocks the microphone. Allow desktop apps to use it in Windows privacy settings
 
 # The programs page
 programs.note = The programs chosen here hear Goby instead of your microphone. Everything else hears your own mic.

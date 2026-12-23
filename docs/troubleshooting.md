@@ -54,5 +54,7 @@ and the Programs page say most of this in words; the steps below follow the same
 
 - "The audio device did not respond" and "The device was unplugged": check the microphone's
   connection, then choose it again under Settings > Microphone > Device.
+- "Windows blocks the microphone": in Windows' settings, open the privacy page for the
+  microphone and allow microphone access, also for desktop apps. Goby goes on by itself.
 - "Audio error" followed by a message: the message is Windows' own; search it, or open an issue
   with the text and the version from Settings.
