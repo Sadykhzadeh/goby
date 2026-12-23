@@ -192,7 +192,15 @@ pub fn set_start_with_windows(on: bool) {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, w!("Goby"));
             return;
         }
-        let Some(exe) = files::current_exe() else { return };
+    }
+    if let Some(exe) = files::current_exe() {
+        start_at_sign_in(&exe, is_installed_copy());
+    }
+}
+
+/// Writes the entry that starts `exe` at sign-in, over one for another copy.
+fn start_at_sign_in(exe: &str, installed: bool) {
+    unsafe {
         let mut key = HKEY::default();
         let created = RegCreateKeyExW(
             HKEY_CURRENT_USER,
@@ -206,7 +214,7 @@ pub fn set_start_with_windows(on: bool) {
             None,
         );
         if created == ERROR_SUCCESS {
-            set_string(key, "Goby", &autostart_command(&exe, is_installed_copy()));
+            set_string(key, "Goby", &autostart_command(exe, installed));
             let _ = RegCloseKey(key);
         }
     }
@@ -255,6 +263,11 @@ pub fn install(desktop_shortcut: bool) -> std::io::Result<String> {
         }
     }
     write_uninstall_entry(&target);
+    // Sign-in may still start the portable copy this one was installed from. An "off" from Task
+    // Manager is kept beside the entry and stays.
+    if read_value(RUN_KEY, w!("Goby")).is_some() {
+        start_at_sign_in(&target, true);
+    }
     Ok(target)
 }
 
