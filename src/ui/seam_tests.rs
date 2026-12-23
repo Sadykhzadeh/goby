@@ -1145,3 +1145,19 @@ fn enter_opens_the_menu_of_a_focused_row_that_is_out_of_view() {
     let KeyAction::Menu(menu) = app.key(Key::Enter) else { panic!("Enter after the wheel did nothing") };
     assert_eq!(menu.at.1, pane.t, "at the edge the row went out by");
 }
+
+#[test]
+fn tab_goes_on_from_what_the_mouse_clicked() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    let order: Vec<Hit> = app.stops.iter().map(|(_, h)| *h).collect();
+    let before = |h: Hit| order[order.iter().position(|x| *x == h).unwrap() - 1];
+    let tile = hit(&app, Hit::Tile(app.voice));
+    click(&mut app, tile, false);
+    app.key(Key::BackTab);
+    assert_eq!(app.focus, before(Hit::Gallery));
+    let effect = hit(&app, Hit::Toggle(Switch::Effect));
+    click(&mut app, effect, false);
+    assert!(!app.keyboard, "a click draws no ring");
+    app.key(Key::BackTab);
+    assert_eq!(app.focus, before(Hit::Toggle(Switch::Effect)));
+}

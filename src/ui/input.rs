@@ -157,6 +157,14 @@ impl<H: Host> App<H> {
         if hit.shifts_rows() {
             self.shifted = Some((self.mouse, SETTLE));
         }
+        // Tab goes on from the control that was clicked, as anywhere in Windows.
+        let stop = match hit {
+            Hit::Tile(_) | Hit::Star(_) | Hit::Preset(_) | Hit::DropPreset(_) => Hit::Gallery,
+            hit => hit,
+        };
+        if self.stops.iter().any(|(_, h)| *h == stop) {
+            self.focus = stop;
+        }
         self.activate(hit, double)
     }
 
