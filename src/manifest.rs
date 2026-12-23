@@ -103,6 +103,26 @@ pub fn newest(found: impl IntoIterator<Item = Manifest>, current: Version) -> Op
     found.into_iter().filter(|m| m.version > current).max_by_key(|m| m.version)
 }
 
+/// What asking the hosts for a newer release came to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Checked {
+    /// No host gave a signed manifest, as when the network is not up yet. Nothing was checked,
+    /// so this must not count as the day's check.
+    Unanswered,
+    /// The running version is the newest one.
+    UpToDate,
+    Newer(Manifest),
+}
+
+/// What the hosts' answers say; a host that gave no signed manifest answers `None`.
+pub fn weigh(answers: impl IntoIterator<Item = Option<Manifest>>, current: Version) -> Checked {
+    let found: Vec<Manifest> = answers.into_iter().flatten().collect();
+    if found.is_empty() {
+        return Checked::Unanswered;
+    }
+    newest(found, current).map_or(Checked::UpToDate, Checked::Newer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,6 +272,17 @@ mod tests {
         assert_eq!(newest(found, now).map(|m| m.version), Some((1, 3, 0)));
         assert_eq!(newest([at("0.10.0"), at("0.9.9")], (0, 9, 9)).map(|m| m.version), Some((0, 10, 0)));
         assert!(newest(Vec::new(), now).is_none());
+    }
+
+    #[test]
+    fn a_check_that_reached_nobody_is_told_from_one_that_found_nothing_newer() {
+        let at = |v: &str| parse(&with("version 1.2.3", &format!("version {v}")));
+        let now = (1, 2, 3);
+        assert_eq!(weigh([None, None], now), Checked::Unanswered);
+        assert_eq!(weigh([], now), Checked::Unanswered);
+        assert_eq!(weigh([at("1.2.3"), None], now), Checked::UpToDate, "one host is enough");
+        assert_eq!(weigh([None, at("1.2.2")], now), Checked::UpToDate, "an older release is an answer too");
+        assert_eq!(weigh([None, at("1.2.4")], now), Checked::Newer(at("1.2.4").unwrap()));
     }
 
     /// The release writes the version from Cargo.toml and the size from the file's length, both

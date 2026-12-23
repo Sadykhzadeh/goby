@@ -17,7 +17,7 @@ use crate::lang::tr;
 use crate::manifest::due;
 use crate::settings::Settings;
 use crate::ui::Updating;
-use crate::update::{self, Manifest};
+use crate::update::{self, Checked};
 
 /// Sent by the background threads when a check or a download has finished.
 pub(super) const WM_UPDATE_CHECKED: u32 = WM_APP + 3;
@@ -25,7 +25,7 @@ pub(super) const WM_UPDATE_READY: u32 = WM_APP + 4;
 
 #[derive(Default)]
 pub struct Inbox {
-    checked: Option<Option<Manifest>>,
+    checked: Option<Checked>,
     downloaded: Option<Option<(String, File)>>,
 }
 
@@ -87,9 +87,13 @@ pub(super) fn install(host: &mut Desktop) {
 impl Win {
     pub(super) fn update_checked(&mut self) {
         let Some(found) = self.host.inbox.lock().ok().and_then(|mut i| i.checked.take()) else { return };
+        // Asked before the network was up: the next start asks again, not one a day later.
+        if found == Checked::Unanswered {
+            return;
+        }
         self.settings.update_checked = now();
         self.settings.save();
-        let Some(m) = found else { return };
+        let Checked::Newer(m) = found else { return };
         let hidden = unsafe { !IsWindowVisible(self.host.hwnd).as_bool() };
         if hidden && self.host.tray_icon {
             let title = format!("Goby {}", update::show(m.version));

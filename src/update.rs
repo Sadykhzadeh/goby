@@ -15,8 +15,8 @@ use windows::Win32::Security::Cryptography::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::files::{self, File};
-use crate::manifest::{MAX_MANIFEST, current, parse};
-pub use crate::manifest::{Manifest, show};
+pub use crate::manifest::{Checked, Manifest, show};
+use crate::manifest::{MAX_MANIFEST, current, parse, weigh};
 use std::time::{Duration, Instant};
 
 /// The public half of the release key, X then Y. The private half is kept encrypted with
@@ -180,8 +180,8 @@ fn fetch(source: &str) -> Option<Manifest> {
 
 /// The newest verified release on either host, when it is newer than this one. A host
 /// offering an older version, as one replaying an old manifest would, is ignored.
-pub fn check() -> Option<Manifest> {
-    crate::manifest::newest(SOURCES.iter().filter_map(|s| fetch(s)), current())
+pub fn check() -> Checked {
+    weigh(SOURCES.iter().map(|s| fetch(s)), current())
 }
 
 /// Downloads the release, checks its size and SHA-256 against the signed manifest, and
