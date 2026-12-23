@@ -844,3 +844,26 @@ fn home_and_end_take_a_focused_slider_to_its_ends_and_keep_the_voice() {
     app.key(Key::Home);
     assert_eq!((app.voice, app.settings.semitones), (voice, -12.0));
 }
+
+#[test]
+fn the_gallery_keys_wait_for_the_gallery_while_the_keyboard_is_on_another_control() {
+    let tuned = Settings { voice: "demon".into(), semitones: 3.0, ..demo::settings() };
+    let (mut app, _) = window(tuned, false, WIDTH);
+    let stops: Vec<Hit> = app.stops.iter().map(|(_, h)| *h).collect();
+    assert!(stops.contains(&Hit::SavePreset));
+    let plays = |app: &App<DemoHost>| (app.voice, app.settings.semitones);
+    let before = plays(&app);
+    for stop in stops.into_iter().filter(|h| !matches!(h, Hit::Gallery | Hit::Slider(_))) {
+        tab_to(&mut app, stop);
+        for key in [Key::Left, Key::Right, Key::Up, Key::Down, Key::Home, Key::End] {
+            assert!(matches!(app.key(key), KeyAction::Ignored), "{key:?} on {stop:?}");
+            assert_eq!(plays(&app), before, "{key:?} on {stop:?}");
+        }
+    }
+    // The save button goes once it is pressed, and the keys are the gallery's again.
+    tab_to(&mut app, Hit::SavePreset);
+    app.key(Key::Enter);
+    app.draw(&Record::default());
+    assert!(matches!(app.key(Key::End), KeyAction::Handled));
+    assert_ne!(plays(&app), before);
+}

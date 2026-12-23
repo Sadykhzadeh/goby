@@ -458,8 +458,9 @@ impl<H: Host> App<H> {
         self.pointer_used();
     }
 
-    /// Arrow keys walk the gallery like a native grid view. Enter and Space press the control
-    /// the keyboard is on; a menu that press opens comes back to be shown.
+    /// Arrow keys walk the gallery like a native grid view, from the gallery's own focus or
+    /// from none, as a click on a tile leaves it. Enter and Space press the control the
+    /// keyboard is on; a menu that press opens comes back to be shown.
     pub fn key(&mut self, key: Key) -> KeyAction {
         if matches!(key, Key::Tab | Key::BackTab) {
             self.move_focus(key == Key::BackTab);
@@ -503,6 +504,11 @@ impl<H: Host> App<H> {
         if key == Key::Star {
             self.toggle_favorite(self.voice);
             return KeyAction::Handled;
+        }
+        // On another control the rest would pick a voice, and lose the pitch, out of sight. One
+        // that is gone, such as the save button once it is pressed, holds no key back.
+        if self.keyboard && self.focus != Hit::Gallery && self.stops.iter().any(|(_, h)| *h == self.focus) {
+            return KeyAction::Ignored;
         }
         let list = self.filtered();
         if list.is_empty() {
