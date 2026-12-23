@@ -385,7 +385,9 @@ export async function open(wasm) {
   });
   canvas.addEventListener("wheel", e => {
     if (e.ctrlKey) return; // the browser's zoom; a pinch on a trackpad comes as this too
-    const p = at(e), dy = -e.deltaY * (e.deltaMode ? 40 : 1) * W / canvas.clientWidth;
+    // In pixels, lines or pages. A page is half the window: the panes are a little taller.
+    const unit = [1, 40, canvas.clientHeight / 2][e.deltaMode];
+    const p = at(e), dy = -e.deltaY * unit * W / canvas.clientWidth;
     if (x.ui_drag_scroll(...p, dy)) {
       e.preventDefault();
       kick();

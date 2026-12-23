@@ -466,6 +466,13 @@ test("the wheel scrolls the window while it can, and Ctrl with it zooms the page
   assert.equal(zoom.prevented, false, "the browser never gets to zoom");
 });
 
+test("a wheel set to turn whole pages moves the window by more than a line", async () => {
+  const { canvas, fire } = await openWindow();
+  const moved = deltaMode => fire(canvas, "wheel", { ...wheel, deltaY: 1, deltaMode }).made("ui_drag_scroll")[0][2];
+  assert.equal(moved(1), -40);
+  assert.equal(moved(2), -340);
+});
+
 test("the window forgets its place when the keyboard moves on, not when its tab is left or its menu opens", async () => {
   const { calls, canvas, document } = await openWindow();
   const blurred = () => {
