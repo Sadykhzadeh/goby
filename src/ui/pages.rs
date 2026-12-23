@@ -30,6 +30,9 @@ impl<H: Host> App<H> {
         }
         self.draw_focus(g);
         self.draw_rail_tip(g);
+        let now = (self.page, self.gallery_scroll.value, self.settings_scroll.value);
+        let before = std::mem::replace(&mut self.drawn, now);
+        self.scrolled |= before.0 == now.0 && before != now;
     }
 
     pub(super) fn rail(&self) -> [(Page, R, u16, &'static str); 3] {

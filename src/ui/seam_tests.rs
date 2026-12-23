@@ -949,3 +949,32 @@ fn s_on_a_saved_voice_takes_that_one_out_of_favorites() {
     app.key(Key::Star);
     assert_eq!((app.settings.presets.len(), app.settings.favorites.len()), (4, starred.len() - 1));
 }
+
+#[test]
+fn what_scrolls_under_a_resting_pointer_is_what_lights_up() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.shelf = Shelf::All;
+    app.draw(&Record::default());
+    let first = hit(&app, Hit::Tile(0));
+    let p = (first.l + 30.0, first.t + 30.0);
+    app.moved(p);
+    assert_eq!(app.hover, Hit::Tile(0));
+    let settle = |app: &mut App<DemoHost>| {
+        for _ in 0..60 {
+            app.tick();
+            app.draw(&Record::default());
+        }
+        app.hover
+    };
+    let cols = app.lay.cols;
+    app.wheel(p, -2.0);
+    assert_eq!(settle(&mut app), Hit::Tile(2 * cols), "after the wheel");
+    assert!(app.drag_scroll(p, -(TILE_H + TILE_GAP)));
+    assert_eq!(settle(&mut app), Hit::Tile(3 * cols), "after the website's wheel");
+    assert!(app.drag_scroll((p.0 + 200.0, p.1 + 100.0), TILE_H));
+    assert_eq!(settle(&mut app), Hit::None, "a finger points at nothing once it has moved on");
+    app.moved(p);
+    app.left();
+    app.key(Key::End);
+    assert_eq!(settle(&mut app), Hit::None, "nor does a pointer that is outside the window");
+}

@@ -303,7 +303,13 @@ pub struct App<H: Host> {
     recheck_at: Option<Duration>,
 
     mouse: (f32, f32),
+    /// The pointer is over the window, at `mouse`.
+    pointed: bool,
     hover: Hit,
+    /// The page last drawn and how far it was scrolled, and whether that moved it under the
+    /// pointer since the last tick.
+    drawn: (Page, f32, f32),
+    scrolled: bool,
     drag: Option<Drag>,
     /// Where a click moved the rows of a list, and the frames left before the pointer can press
     /// there again: what has slid under it is not what it was aimed at.
@@ -360,6 +366,11 @@ fn app_glyph(exe: &str) -> u16 {
     }
 }
 
+/// Two places the pointer has been are as good as one: a hand is never quite still.
+fn near(a: (f32, f32), b: (f32, f32)) -> bool {
+    (a.0 - b.0).abs().max((a.1 - b.1).abs()) < 8.0
+}
+
 /// The place in `list` of the first of `ids` that is in it, or 0.
 fn first_present(list: &[Endpoint], ids: &[&str]) -> usize {
     ids.iter().filter(|id| !id.is_empty()).find_map(|id| list.iter().position(|e| e.id == *id)).unwrap_or(0)
@@ -403,7 +414,10 @@ impl<H: Host> App<H> {
             cable_found: None,
             heard_on: None,
             mouse: (-1.0, -1.0),
+            pointed: false,
             hover: Hit::None,
+            drawn: (Page::Voices, 0.0, 0.0),
+            scrolled: false,
             drag: None,
             shifted: None,
             hits: Vec::new(),
@@ -748,6 +762,9 @@ impl<H: Host> App<H> {
         if self.retry_at.is_some_and(|t| now >= t) {
             self.refresh_devices();
             self.restart();
+        }
+        if std::mem::take(&mut self.scrolled) && self.pointed {
+            self.hover_now();
         }
         if let Some((_, frames)) = &mut self.shifted {
             *frames -= 1;

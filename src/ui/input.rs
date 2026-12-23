@@ -127,7 +127,7 @@ impl<H: Host> App<H> {
     /// A press of the main button at `p`. A menu it opens comes back to be shown, and its
     /// answer goes to `menu_done`.
     pub fn down(&mut self, p: (f32, f32), double: bool) -> Option<Popup> {
-        self.mouse = p;
+        self.point(p);
         self.pointer_used();
         let popup = self.press(double);
         if popup.is_none() {
@@ -139,8 +139,8 @@ impl<H: Host> App<H> {
 
     fn press(&mut self, double: bool) -> Option<Popup> {
         // The second press of a double click must not go to the next row, which is there now.
-        if let Some(((x, y), frames)) = &mut self.shifted
-            && (self.mouse.0 - *x).abs().max((self.mouse.1 - *y).abs()) < 8.0
+        if let Some((at, frames)) = &mut self.shifted
+            && near(*at, self.mouse)
         {
             *frames = SETTLE;
             return None;
@@ -358,7 +358,7 @@ impl<H: Host> App<H> {
         if p != self.mouse {
             self.pointer_used();
         }
-        self.mouse = p;
+        self.point(p);
         match self.drag.as_ref().map(|d| (d.hit, d.from)) {
             Some((Hit::Slider(k), _)) => self.slider_from_x(k, self.mouse.0),
             Some((Hit::Scrollbar(pane), (y0, s0))) => {
@@ -377,6 +377,16 @@ impl<H: Host> App<H> {
             }
             _ => {}
         }
+        self.hover_now();
+    }
+
+    fn point(&mut self, p: (f32, f32)) {
+        self.mouse = p;
+        self.pointed = true;
+    }
+
+    /// Lights up what is under the pointer now, and only that.
+    pub(super) fn hover_now(&mut self) {
         let hover = self.hit_at(self.mouse);
         if hover != self.hover {
             self.hover = hover;
@@ -386,6 +396,7 @@ impl<H: Host> App<H> {
 
     /// The pointer left the window.
     pub fn left(&mut self) {
+        self.pointed = false;
         self.hover = Hit::None;
         self.dirty = true;
     }
@@ -401,7 +412,7 @@ impl<H: Host> App<H> {
 
     /// A right click stars or unstars the voice under it.
     pub fn right_click(&mut self, p: (f32, f32)) {
-        self.mouse = p;
+        self.point(p);
         if let Hit::Tile(i) | Hit::Star(i) = self.hit_at(self.mouse) {
             self.toggle_favorite(i);
         }
@@ -416,7 +427,7 @@ impl<H: Host> App<H> {
 
     /// The wheel turned by `notches` (positive away from the user) with the pointer at `p`.
     pub fn wheel(&mut self, p: (f32, f32), notches: f32) {
-        self.mouse = p;
+        self.point(p);
         if self.page != Page::Voices {
             self.scroll_page(-notches);
         } else if self.lay.tabs.has(self.mouse) {
@@ -446,6 +457,11 @@ impl<H: Host> App<H> {
         }
         *a = Anim { value: to, target: to };
         self.dirty = true;
+        // The page sends its wheel here too, with the pointer where it was. A finger is not where
+        // it last tapped, and nothing is under a pointer then.
+        if !near(p, self.mouse) {
+            self.left();
+        }
         true
     }
 
