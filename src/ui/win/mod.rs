@@ -522,7 +522,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             tray::WM_TRAY => {
                 match tray::event(lp) {
-                    tray::SELECT | tray::KEY_SELECT => app.show(),
+                    tray::SELECT | tray::KEY_SELECT | tray::NOTE_CLICK => app.show(),
                     tray::MIDDLE_CLICK => app.hotkey(Hotkey::Toggle),
                     WM_CONTEXTMENU => {
                         let (items, acts): (Vec<_>, Vec<_>) = app.tray_menu().into_iter().unzip();

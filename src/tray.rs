@@ -3,7 +3,8 @@
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR};
@@ -19,6 +20,9 @@ pub const SELECT: u32 = NIN_SELECT;
 pub const KEY_SELECT: u32 = NIN_SELECT | NINF_KEY;
 /// The middle button released over the icon; it switches the effect like the hotkey.
 pub const MIDDLE_CLICK: u32 = WM_MBUTTONUP;
+
+/// A click on a notification of the icon's.
+pub const NOTE_CLICK: u32 = NIN_BALLOONUSERCLICK;
 
 const ID: u32 = 1;
 
@@ -157,6 +161,7 @@ mod tests {
         assert_eq!(event(lp(WM_MBUTTONUP)), MIDDLE_CLICK);
         assert_eq!(event(lp(NIN_SELECT)), SELECT);
         assert_eq!(event(lp(NIN_SELECT | NINF_KEY)), KEY_SELECT);
+        assert_eq!(event(lp(NIN_BALLOONUSERCLICK)), NOTE_CLICK);
         assert_eq!(event(lp(WM_CONTEXTMENU)), WM_CONTEXTMENU);
         assert_ne!(event(lp(WM_MBUTTONDOWN)), MIDDLE_CLICK, "only the release counts, once");
         assert_ne!(MIDDLE_CLICK, SELECT);
