@@ -46,6 +46,11 @@ pub fn install_dir() -> Option<String> {
     known_folder(&FOLDERID_UserProgramFiles).map(|d| format!("{d}\\Goby"))
 }
 
+/// The installed program, if there is one.
+pub fn installed_exe() -> Option<String> {
+    install_dir().map(|d| format!("{d}\\goby.exe")).filter(|exe| files::exists(exe))
+}
+
 fn same_dir(a: &str, b: &str) -> bool {
     a.trim_end_matches('\\').eq_ignore_ascii_case(b.trim_end_matches('\\'))
 }
@@ -298,8 +303,11 @@ fn use_chosen_language() {
 /// The first-run question, as a native task dialog with command links.
 pub fn ask() -> Choice {
     use_chosen_language();
-    let installed = install_dir().is_some_and(|d| files::exists(&format!("{d}\\goby.exe")));
-    let install_text = if installed { HSTRING::from(tr!("setup.update")) } else { HSTRING::from(tr!("setup.install")) };
+    let install_text = if installed_exe().is_some() {
+        HSTRING::from(tr!("setup.update"))
+    } else {
+        HSTRING::from(tr!("setup.install"))
+    };
     let run_text = HSTRING::from(tr!("setup.run"));
     let buttons = [
         TASKDIALOG_BUTTON { nButtonID: INSTALL, pszButtonText: PCWSTR(install_text.as_ptr()) },
