@@ -1153,3 +1153,48 @@ test("the Rust version needed to build is the same in the README and install.md"
     ...figures(read("docs/install.md"), /Rust (\d+\.\d+)/g),
   ]);
 });
+
+// The app's English texts and its catalog: each voice's name, group, and whether its recipe
+// has an echo or a room.
+const english = new Map(parseLang(read("lang/en.lang")).entries);
+const catalog = [...read("src/voices.rs").matchAll(/^ {4}voice!\("(\w+)", (\w+)(.*)\),$/gm)].map(([, id, group, recipe]) => ({
+  name: english.get(`voice.${id}`),
+  group,
+  echo: recipe.includes("echo_mix"),
+  room: recipe.includes("reverb_mix"),
+}));
+
+test("the README's table of voices is the app's catalog, group by group", () => {
+  const rows = [...read("README.md").matchAll(/^\| (\w+) \| (.*) \|$/gm)].slice(1);
+  const listed = Object.fromEntries(rows.map(([, group, names]) => [group, names.split(", ").sort()]));
+  const groups = {};
+  for (const v of catalog) (groups[v.group] ??= []).push(v.name);
+  for (const names of Object.values(groups)) names.sort();
+  assert.deepEqual(listed, groups);
+});
+
+test("the voices the troubleshooting guide says have an echo or a room are those that do", () => {
+  const guide = read("docs/troubleshooting.md").replace(/\s+/g, " ");
+  const names = list => list.split(/, | and /);
+  const having = effect => catalog.filter(v => v[effect]).map(v => v.name);
+  const [, count, echoing] = guide.match(/(\w+) have an echo: ([^.]+)\./);
+  assert.deepEqual(names(echoing).sort(), having("echo").sort());
+  assert.equal(count, ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"][having("echo").length]);
+  const [, rooms] = guide.match(/Twenty-four have a room \(reverb\), from ([^.]+)\./);
+  for (const name of rooms.split(/ and | to |, /)) assert.ok(having("room").includes(name), `${name} has no room`);
+  assert.equal(having("room").length, 24);
+  const [, dry] = guide.match(/without either, such as ([^.]+), to hear/);
+  for (const name of dry.split(/, | or /)) assert.ok(catalog.some(v => v.name === name && !v.echo && !v.room), name);
+});
+
+test("the troubleshooting guide quotes the window as it speaks", () => {
+  const guide = read("docs/troubleshooting.md").replace(/\s+/g, " ");
+  const texts = [...english.values()];
+  // "..." in a quotation stands for a value the app fills in.
+  const quoted = figures(guide, /"([^"]+)"/g).flatMap(q => q.split("...")).map(q => q.trim()).filter(Boolean);
+  assert.ok(quoted.length > 5);
+  for (const q of quoted) assert.ok(texts.some(t => t.includes(q)), `the app never says "${q}"`);
+  const places = figures(guide, /Settings > ((?:\w+ > )*[A-Z]\w+(?: to)?)/g).flatMap(path => path.split(" > "));
+  assert.ok(places.length > 5);
+  for (const place of places) assert.ok(texts.includes(place), `there is no "${place}" in Settings`);
+});
