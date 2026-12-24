@@ -55,8 +55,9 @@ and the Programs page say most of this in words; the steps below follow the same
 
 ## Goby reports a device error
 
-- "The audio device did not respond" and "The device was unplugged": check the microphone's
-  connection, then choose it again under Settings > Microphone > Device.
+- "The audio device did not respond" and "The device was unplugged": check the connection of the
+  microphone and of the output. Goby tries again by itself every two seconds. To go on without
+  that device, choose another under Settings > Microphone > Device or Settings > Output > Send to.
 - "Windows blocks the microphone": in Windows' settings, open the privacy page for the
   microphone and allow microphone access, also for desktop apps. Goby goes on by itself.
 - "Audio error" followed by a message: the message is Windows' own; search it, or open an issue

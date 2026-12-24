@@ -1,6 +1,6 @@
 //! What happens to the microphone before the voice: gain, a soft limit and a noise gate.
 
-use crate::fx::{Envelope, db};
+use crate::fx::{Envelope, db, smoothing};
 
 /// Up to this level the microphone passes unchanged; above it, peaks are eased towards full
 /// scale. A boost can push speech past 1.0, and an unlimited sample reaches the program
@@ -26,6 +26,9 @@ fn limit(x: f32) -> f32 {
 pub struct Mic {
     sample_rate: f32,
     envelope: Envelope,
+    /// How fast `envelope` rises and falls.
+    rise: f32,
+    fall: f32,
     /// Current gate gain, 0 (closed) to 1 (open), smoothed so it never clicks.
     open: f32,
     /// Samples left before a gate that fell below the threshold starts closing.
@@ -37,7 +40,16 @@ pub struct Mic {
 
 impl Mic {
     pub fn new(sample_rate: u32) -> Self {
-        Self { sample_rate: sample_rate as f32, envelope: Envelope::default(), open: 1.0, hold: 0, gain: 1.0 }
+        let sample_rate = sample_rate as f32;
+        Self {
+            sample_rate,
+            envelope: Envelope::default(),
+            rise: smoothing(0.2, sample_rate),
+            fall: smoothing(0.0015, sample_rate),
+            open: 1.0,
+            hold: 0,
+            gain: 1.0,
+        }
     }
 
     /// `gate_db` is the threshold in dBFS; `None` leaves the gate open.
@@ -54,7 +66,7 @@ impl Mic {
             let x = *s * self.gain;
             // A NaN or infinity from the driver would never leave the envelope or the voice's filters.
             let x = if x.is_finite() { limit(x) } else { 0.0 };
-            let level = self.envelope.next(x, 0.2, 0.0015);
+            let level = self.envelope.next(x, self.rise, self.fall);
             let target = match threshold {
                 None => 1.0,
                 Some(t) if level >= t => {
