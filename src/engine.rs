@@ -416,13 +416,21 @@ impl Engine {
     }
 }
 
+/// "Audio error: ..." for a code Goby has no words of its own for. Windows has no text for
+/// most of the AUDCLNT codes and then hands back an empty string, which would leave the
+/// sentence hanging, so the code itself stands in for it.
+fn in_words(code: i32, message: &str) -> String {
+    let hex = format!("0x{:08X}", code as u32);
+    trf!("error.audio", &[("message", if message.is_empty() { &hex } else { message })])
+}
+
 fn friendly(e: windows::core::Error) -> String {
     match e.code() {
         AUDCLNT_E_DEVICE_IN_USE => tr!("error.in_use").into(),
         AUDCLNT_E_DEVICE_INVALIDATED => tr!("error.unplugged").into(),
         // What opening a microphone comes to while Windows' privacy page keeps it from programs.
         E_ACCESSDENIED => tr!("error.denied").into(),
-        _ => trf!("error.audio", &[("message", &e.message())]),
+        code => in_words(code.0, &e.message()),
     }
 }
 
@@ -567,7 +575,18 @@ mod tests {
         assert_eq!(friendly(E_ACCESSDENIED.into()), tr!("error.denied"));
         let e = windows::core::Error::from(windows::Win32::Foundation::E_FAIL);
         let words = trf!("error.audio", &[("message", &e.message())]);
+        assert!(!e.message().is_empty(), "Windows has its own text for E_FAIL");
         assert_eq!(friendly(e), words);
+    }
+
+    #[test]
+    fn a_code_windows_has_no_text_for_is_still_shown() {
+        // windows-result hands back an empty message for a code Windows knows no text for.
+        let code = 0x8889_000Au32 as i32;
+        let shown = in_words(code, "");
+        assert_ne!(shown, trf!("error.audio", &[("message", "")]), "the sentence is left hanging");
+        assert!(shown.ends_with("0x8889000A"), "{shown}");
+        assert_eq!(in_words(code, "Busy"), trf!("error.audio", &[("message", "Busy")]), "Windows' own text is kept");
     }
 
     #[test]
