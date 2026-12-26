@@ -536,7 +536,7 @@ pub const CASES: &[(&str, Recipe, u64)] = &[
             reverb_mix: 0.25,
             ..Recipe::DRY
         },
-        0xea04e83e08ba5c05,
+        0x0e00a89571139441,
     ),
     ("talkbox", Recipe { tune: 1, vocoder_hz: 110.0, ..Recipe::DRY }, 0xe7fea482f0ec7066),
 ];

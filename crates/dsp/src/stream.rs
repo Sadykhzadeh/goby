@@ -121,12 +121,19 @@ impl Reader {
     /// scheduling jitter. When the output takes much smaller bites than the mic delivers
     /// (10 ms shared-mode packets into the cable's 2.67 ms periods), the fill sweeps evenly
     /// over a packet, so half a packet plus one period is enough to never run dry.
+    ///
+    /// Both of those are the fill averaged over single frames, while the output empties a
+    /// whole period at every wake-up. So an output whose period is longer than a mic packet,
+    /// such as headphones that only do 10 ms fed by *Low latency*'s 3 ms packets, needs a
+    /// whole period and the same 2 ms instead; short of that it runs dry about thirty times
+    /// a second however steady the two clocks are. Below one packet that floor is never the
+    /// larger of the two, so the pairs that already played keep the cushion they had.
     pub fn set_target(&mut self, packet: u32, period: u32) {
         if packet == 0 {
             return;
         }
         let slack = self.rate / 500;
-        let frames = (packet + slack).min(packet / 2 + period + slack) as f64;
+        let frames = (packet + slack).min(packet / 2 + period + slack).max(period + slack) as f64;
         if frames != self.target {
             self.target = frames;
             self.fill = frames;
@@ -304,6 +311,74 @@ mod tests {
                 }
             }
             assert_eq!(r.underruns, 0, "drift {drift}");
+        }
+    }
+
+    /// Mic packets of `packet` frames into an output that asks for `period` frames at a time,
+    /// for `seconds`. The mic's clock runs `drift` fast, each packet is up to `late` frames
+    /// late, and the output's wake-ups start `phase` frames in and are up to a quarter of that
+    /// late. Answers the times the ring ran dry.
+    fn play_pair(packet: u32, period: u32, late: f64, drift: f64, phase: f64, seconds: f64) -> u32 {
+        let (mut prod, cons) = ring(RATE as usize);
+        let mut r = Reader::new(cons, RATE);
+        let mut seed = 7u32;
+        let mut jitter = move |by: f64| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as f64 / 65_536.0 * by
+        };
+        let mut buf = vec![0.0f32; period as usize];
+        let (mut packets, mut wakes) = (0u64, 0u64);
+        let (mut next_packet, mut next_wake) = (0.0f64, phase);
+        let end = RATE as f64 * seconds;
+        while next_packet.min(next_wake) <= end {
+            if next_packet <= next_wake {
+                (0..packet).for_each(|_| _ = prod.push(0.1));
+                packets += 1;
+                let due = (packets * packet as u64) as f64 / (1.0 + drift);
+                next_packet = (due + jitter(late)).max(next_packet);
+            } else {
+                r.set_target(packet, period);
+                r.render(&mut buf, 1);
+                wakes += 1;
+                let due = (wakes * period as u64) as f64 + phase;
+                next_wake = (due + jitter(late / 4.0)).max(next_wake);
+            }
+        }
+        r.underruns()
+    }
+
+    /// An output whose period is longer than one mic packet empties the ring faster than the
+    /// microphone refills it between two wake-ups, so it used to run dry about thirty times a
+    /// second: the voice broke up for anyone listening. Every one of these pairs is a mic in
+    /// *Low latency* (3 ms packets, and the 2 and 4 ms packets other devices give) against an
+    /// output with no short period of its own, such as headphones used for "Hear myself".
+    #[test]
+    fn an_output_period_longer_than_a_mic_packet_does_not_run_dry() {
+        let pairs = [(96, 480), (128, 480), (144, 480), (192, 480), (240, 480), (144, 256), (144, 441), (144, 1024)];
+        for (packet, period) in pairs {
+            for (late, drift) in [(0.0, 0.0), (96.0, 0.002), (96.0, -0.002)] {
+                for phase in [0.5, 140.0] {
+                    let dry = play_pair(packet, period, late, drift, phase, 4.0);
+                    assert_eq!(dry, 0, "mic {packet} into {period}, {late} frames late, drift {drift}");
+                }
+            }
+        }
+    }
+
+    /// The pairs that already played without a gap keep the cushion they had, so nothing
+    /// waits longer than before. The cable at a 128-frame period carries the documented
+    /// 28 ms from a shared-mode mic and 17 ms with *Low latency*.
+    #[test]
+    fn the_cushion_of_the_pairs_that_played_does_not_grow() {
+        for (packet, period, frames) in [(480, 128, 464), (144, 128, 240), (480, 480, 576)] {
+            let (_, cons) = ring(RATE as usize);
+            let mut r = Reader::new(cons, RATE);
+            r.set_target(packet, period);
+            assert_eq!(r.target, frames as f64, "mic {packet} into {period}");
+        }
+        for (packet, period) in [(480, 128), (144, 128)] {
+            let dry = play_pair(packet, period, 96.0, 0.002, 0.5, 4.0);
+            assert_eq!(dry, 0, "mic {packet} into {period}: {dry} dry runs");
         }
     }
 
