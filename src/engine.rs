@@ -367,7 +367,9 @@ impl Engine {
     /// `outputs[0]` is the cable; the rest (your headphones) do not count towards latency, and
     /// trouble with one of them leaves the voice running for everybody else.
     /// `exclusive` asks for the mic in exclusive mode, falling back to shared if refused.
-    pub fn start(&mut self, input: &str, exclusive: bool, outputs: &[String]) -> Result<(), String> {
+    /// Opening the devices can take seconds, so this returns at once and `started` says how
+    /// it went.
+    pub fn start(&mut self, input: &str, exclusive: bool, outputs: &[String]) {
         let mut producers = Vec::new();
         let mut tasks = Vec::new();
         for (i, id) in outputs.iter().enumerate() {
@@ -386,7 +388,12 @@ impl Engine {
             capture(&mic, exclusive, producers, post, &shared).map_err(friendly)
         };
         tasks.push(Task { device: input.to_string(), needed: true, job: Box::new(job) });
-        self.threads.start(tasks)
+        self.threads.start(tasks);
+    }
+
+    /// How the start went, once: None while the devices are still opening.
+    pub fn started(&mut self) -> Option<Result<(), String>> {
+        self.threads.started()
     }
 
     /// Releases the devices and forgets an earlier failure.
@@ -647,7 +654,14 @@ mod live {
         shared.set(voices::index_of("minion").unwrap(), 0.0, 1.0);
         let exclusive = std::env::var("GOBY_SHARED").is_err();
         let mut engine = Engine::new(shared.clone());
-        engine.start(&mic.id, exclusive, std::slice::from_ref(&cable.id)).expect("start");
+        engine.start(&mic.id, exclusive, std::slice::from_ref(&cable.id));
+        let started = loop {
+            match engine.started() {
+                Some(answer) => break answer,
+                None => std::thread::sleep(Duration::from_millis(10)),
+            }
+        };
+        started.expect("start");
         std::thread::sleep(Duration::from_secs(1));
         let mut samples = Vec::new();
         let mut parts = Vec::new();

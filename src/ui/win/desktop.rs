@@ -117,8 +117,12 @@ impl Host for Desktop {
         }
     }
 
-    fn start(&mut self, mic: &str, exclusive: bool, outputs: &[String]) -> Result<(), String> {
-        self.engine.start(mic, exclusive, outputs)
+    fn start(&mut self, mic: &str, exclusive: bool, outputs: &[String]) {
+        self.engine.start(mic, exclusive, outputs);
+    }
+
+    fn started(&mut self) -> Option<Result<(), String>> {
+        self.engine.started()
     }
 
     fn stop(&mut self) {

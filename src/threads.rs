@@ -1,6 +1,7 @@
 //! The audio threads from opening to end, one for each device. A driver can take seconds to
-//! open a device, and some never answer at all, so every wait here has a limit, and a thread
-//! that misses it is let go. Nothing here calls Windows, so any machine can test the rules.
+//! open a device, and some never answer at all, so starting does not wait for them: `start`
+//! returns at once and `started` says how it went, each wait has a limit, and a thread that
+//! misses it is let go. Nothing here calls Windows, so any machine can test the rules.
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -10,6 +11,13 @@ use crate::lang::tr;
 
 /// Bluetooth headsets can take several seconds to open.
 const ANSWER_WITHIN: Duration = Duration::from_secs(8);
+
+/// Stops waiting for the threads that are still at `stage`.
+fn give_up(stages: &mut [Stage], stage: Stage) {
+    for at in stages.iter_mut().filter(|s| **s == stage) {
+        *at = Stage::Late;
+    }
+}
 
 /// Where one thread has got to.
 #[derive(Clone, Copy, PartialEq)]
@@ -29,6 +37,8 @@ struct State {
     spare_lost: bool,
     /// Counts the threads' answers.
     answers: usize,
+    /// When the devices still opening run out of time; each answer puts it off again.
+    deadline: Instant,
 }
 
 /// Threads that start and stop together. What they share belongs to them alone, so one that was
@@ -37,6 +47,8 @@ struct Crew {
     devices: Vec<String>,
     /// Whether Goby needs each thread's device, by thread.
     needed: Vec<bool>,
+    /// How long each next answer is given.
+    within: Duration,
     stop: AtomicBool,
     /// A device Goby needs went away after it had opened.
     failed: AtomicBool,
@@ -45,11 +57,11 @@ struct Crew {
 }
 
 impl Crew {
-    fn new(devices: Vec<String>, needed: Vec<bool>) -> Crew {
+    fn new(devices: Vec<String>, needed: Vec<bool>, within: Duration) -> Crew {
         let stages = vec![Stage::Opening; devices.len()];
-        let state = State { stages, error: None, spare_lost: false, answers: 0 };
+        let state = State { stages, error: None, spare_lost: false, answers: 0, deadline: Instant::now() + within };
         let (stop, failed) = (AtomicBool::new(false), AtomicBool::new(false));
-        Crew { devices, needed, stop, failed, state: Mutex::new(state), changed: Condvar::new() }
+        Crew { devices, needed, within, stop, failed, state: Mutex::new(state), changed: Condvar::new() }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -69,51 +81,45 @@ impl Crew {
         }
         state.stages[thread] = stage;
         state.answers += 1;
+        state.deadline = Instant::now() + self.within;
         self.changed.notify_all();
     }
 
-    /// Waits until `done`, giving each next answer up to `within`; the threads it was still
-    /// waiting for then are late.
-    fn wait(&self, within: Duration, waits_for: &[Stage], done: impl Fn(&State) -> bool) -> MutexGuard<'_, State> {
+    /// How the start went, without waiting: None while a device is still opening and has time
+    /// left. One Goby can do without is given that time too, so that it is let go rather than
+    /// left behind, but it never fails the start.
+    fn started(&self) -> Option<Result<(), String>> {
         let mut state = self.state();
-        let (mut seen, mut deadline) = (state.answers, Instant::now() + within);
-        while !done(&state) {
-            if state.answers != seen {
-                (seen, deadline) = (state.answers, Instant::now() + within);
+        if let Some(e) = &state.error {
+            return Some(Err(e.clone()));
+        }
+        if state.stages.contains(&Stage::Opening) {
+            if Instant::now() < state.deadline {
+                return None;
             }
-            let left = deadline.saturating_duration_since(Instant::now());
+            give_up(&mut state.stages, Stage::Opening);
+        }
+        let late = |needed: bool| self.needed.iter().zip(&state.stages).any(|(n, s)| *n == needed && *s == Stage::Late);
+        let (needed_late, spare_late) = (late(true), late(false));
+        state.spare_lost |= spare_late;
+        if needed_late { Some(Err(tr!("error.no_answer").into())) } else { Some(Ok(())) }
+    }
+
+    /// Stops the threads and waits until they have released their devices, giving each next
+    /// answer the full time again; those that miss it are let go.
+    fn end(&self) {
+        self.stop.store(true, Relaxed);
+        let mut state = self.state();
+        state.deadline = Instant::now() + self.within;
+        while state.stages.iter().any(|s| matches!(s, Stage::Opening | Stage::Running)) {
+            let left = state.deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                for stage in state.stages.iter_mut().filter(|s| waits_for.contains(s)) {
-                    *stage = Stage::Late;
-                }
+                give_up(&mut state.stages, Stage::Opening);
+                give_up(&mut state.stages, Stage::Running);
                 break;
             }
             state = self.changed.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0;
         }
-        state
-    }
-
-    /// Waits for every device to open, or for the first one Goby needs that does not. A device
-    /// it can do without is still waited for, so that it is let go rather than left behind, but
-    /// it never fails the start.
-    fn opened(&self, within: Duration) -> Result<(), String> {
-        let done = |s: &State| s.error.is_some() || !s.stages.contains(&Stage::Opening);
-        let mut state = self.wait(within, &[Stage::Opening], done);
-        let late = |needed: bool| self.needed.iter().zip(&state.stages).any(|(n, s)| *n == needed && *s == Stage::Late);
-        let (needed_late, spare_late) = (late(true), late(false));
-        state.spare_lost |= spare_late;
-        match state.error.take() {
-            Some(e) => Err(e),
-            None if needed_late => Err(tr!("error.no_answer").into()),
-            None => Ok(()),
-        }
-    }
-
-    /// Stops the threads and waits until they have released their devices, all but the late ones.
-    fn end(&self, within: Duration) {
-        self.stop.store(true, Relaxed);
-        let done = |s: &State| s.stages.iter().all(|s| matches!(s, Stage::Late | Stage::Ended));
-        drop(self.wait(within, &[Stage::Opening, Stage::Running], done));
     }
 
     fn ended(&self) -> bool {
@@ -165,31 +171,48 @@ pub struct Slot {
     within: Duration,
     crew: Option<Arc<Crew>>,
     let_go: Vec<Arc<Crew>>,
+    /// The crew's start has been reported, so `started` has nothing left to say.
+    told: bool,
 }
 
 impl Default for Slot {
     fn default() -> Slot {
-        Slot { within: ANSWER_WITHIN, crew: None, let_go: Vec::new() }
+        Slot { within: ANSWER_WITHIN, crew: None, let_go: Vec::new(), told: false }
     }
 }
 
 impl Slot {
-    /// Runs each task on a thread of its own, once every device has opened. A device whose
-    /// driver still owes an answer is not asked again, so that trying again does not pile up
-    /// threads: the start fails when Goby needs it and goes without it when it does not.
-    pub fn start(&mut self, mut tasks: Vec<Task>) -> Result<(), String> {
+    /// Puts each task on a thread of its own and returns at once: opening a device can take
+    /// seconds, and `started` says how it went. A device whose driver still owes an answer is
+    /// not asked again, so that trying again does not pile up threads; the start fails when
+    /// Goby needs that device and goes without it when it does not.
+    pub fn start(&mut self, mut tasks: Vec<Task>) {
         self.stop();
+        self.told = false;
         self.let_go.retain(|c| !c.ended());
         let held = |device: &str| self.let_go.iter().any(|c| c.holds(device));
-        if tasks.iter().any(|t| t.needed && held(&t.device)) {
-            return Err(tr!("error.no_answer").into());
-        }
-        let spare_held = tasks.iter().any(|t| held(&t.device));
-        tasks.retain(|t| !held(&t.device));
+        let (mut needed_held, mut spare_held) = (false, false);
+        tasks.retain(|t| {
+            if !held(&t.device) {
+                return true;
+            }
+            if t.needed {
+                needed_held = true
+            } else {
+                spare_held = true
+            }
+            false
+        });
         let devices = tasks.iter().map(|t| t.device.clone()).collect();
         let needed = tasks.iter().map(|t| t.needed).collect();
-        let crew = Arc::new(Crew::new(devices, needed));
-        crew.state().spare_lost = spare_held;
+        let crew = Arc::new(Crew::new(devices, needed, self.within));
+        {
+            let mut state = crew.state();
+            state.spare_lost = spare_held;
+            if needed_held {
+                state.error = Some(tr!("error.no_answer").into());
+            }
+        }
         self.crew = Some(crew.clone());
         for (thread, task) in tasks.into_iter().enumerate() {
             let post = Post { crew: crew.clone(), thread };
@@ -198,17 +221,24 @@ impl Slot {
                 post.crew.answer(thread, Stage::Ended, error);
             }));
         }
-        let opened = crew.opened(self.within);
-        if opened.is_err() {
+    }
+
+    /// How the start went, once: None while the devices are still opening, and None again
+    /// after the answer has been given, until the next start. An answer of trouble releases
+    /// the devices Goby did get, so that it holds nothing while it waits to try again.
+    pub fn started(&mut self) -> Option<Result<(), String>> {
+        let answer = self.crew.as_ref().filter(|_| !self.told)?.started()?;
+        self.told = true;
+        if answer.is_err() {
             self.stop();
         }
-        opened
+        Some(answer)
     }
 
     /// Returns when the devices are released, but for those that do not answer.
     pub fn stop(&mut self) {
         if let Some(crew) = self.crew.take() {
-            crew.end(self.within);
+            crew.end();
             self.let_go.push(crew);
         }
     }
@@ -243,7 +273,18 @@ mod tests {
     const MS: Duration = Duration::from_millis(1);
 
     fn slot(within: Duration) -> Slot {
-        Slot { within, crew: None, let_go: Vec::new() }
+        Slot { within, crew: None, let_go: Vec::new(), told: false }
+    }
+
+    /// Starts and then asks for the answer the way the window does, a frame at a time.
+    fn open(slot: &mut Slot, tasks: Vec<Task>) -> Result<(), String> {
+        slot.start(tasks);
+        loop {
+            match slot.started() {
+                Some(answer) => return answer,
+                None => std::thread::sleep(MS),
+            }
+        }
     }
 
     fn job(device: &str, job: impl FnOnce(&Post) -> Result<(), String> + Send + 'static) -> Task {
@@ -296,27 +337,50 @@ mod tests {
         let mut slot = slot(100 * MS);
         let no_answer = Err(tr!("error.no_answer").to_string());
         // The driver hangs until the end of this test, and the start comes back all the same.
-        assert_eq!(slot.start(vec![device("cable", MS), stuck()]), no_answer);
+        assert_eq!(open(&mut slot, vec![device("cable", MS), stuck()]), no_answer);
         assert!(!slot.running());
         for _ in 0..5 {
-            assert_eq!(slot.start(vec![device("cable", MS), stuck()]), no_answer);
+            assert_eq!(open(&mut slot, vec![device("cable", MS), stuck()]), no_answer);
         }
         assert_eq!(asked.load(Relaxed), 1, "every try left a thread behind");
-        assert_eq!(slot.start(vec![device("cable", MS), device("other", MS)]), Ok(()), "another device can be used");
+        assert_eq!(
+            open(&mut slot, vec![device("cable", MS), device("other", MS)]),
+            Ok(()),
+            "another device can be used"
+        );
         // It wakes up while the others run, and leaves them alone.
         answer.store(true, Relaxed);
         eventually("the late thread ends", || slot.let_go.iter().all(|c| c.ended()));
         assert_eq!(wanted.load(Relaxed), 0, "nobody needs it any more");
         assert!(slot.running() && !slot.failed());
-        assert_eq!(slot.start(vec![device("cable", MS), stuck()]), Ok(()), "it answers again");
+        assert_eq!(open(&mut slot, vec![device("cable", MS), stuck()]), Ok(()), "it answers again");
         assert_eq!((asked.load(Relaxed), wanted.load(Relaxed)), (2, 1));
+    }
+
+    #[test]
+    fn a_start_hands_back_the_thread_it_was_asked_on_before_the_devices_open() {
+        let mut slot = slot(ANSWER_WITHIN);
+        let t = Instant::now();
+        slot.start(vec![device("cable", 300 * MS), device("mic", 300 * MS)]);
+        assert!(t.elapsed() < 100 * MS, "the start waited {:?} for the devices", t.elapsed());
+        assert_eq!(slot.started(), None, "nothing has opened yet");
+        let answer = loop {
+            match slot.started() {
+                Some(answer) => break answer,
+                None => std::thread::sleep(MS),
+            }
+        };
+        assert_eq!(answer, Ok(()));
+        assert!(t.elapsed() >= 300 * MS, "it cannot have been open before the devices were");
+        assert_eq!(slot.started(), None, "the answer is given once");
+        assert!(slot.running() && !slot.failed());
     }
 
     #[test]
     fn each_answer_gives_the_next_device_the_full_wait() {
         // Three answers 300 ms apart: over the 600 ms allowed in total, within it each time.
         let slow = [("a", 300), ("b", 600), ("c", 900)].map(|(name, ms)| device(name, ms * MS));
-        assert_eq!(slot(600 * MS).start(slow.into()), Ok(()));
+        assert_eq!(open(&mut slot(600 * MS), slow.into()), Ok(()));
     }
 
     #[test]
@@ -335,13 +399,13 @@ mod tests {
             })
         };
         let mut slot = slot(ANSWER_WITHIN);
-        slot.start(vec![slow("mic"), slow("cable")]).unwrap();
+        open(&mut slot, vec![slow("mic"), slow("cable")]).unwrap();
         slot.stop();
         assert_eq!(released.load(Relaxed), 2);
-        slot.start(vec![slow("mic"), slow("cable")]).unwrap();
-        slot.start(vec![device("mic", MS)]).unwrap();
+        open(&mut slot, vec![slow("mic"), slow("cable")]).unwrap();
+        open(&mut slot, vec![device("mic", MS)]).unwrap();
         assert_eq!(released.load(Relaxed), 4, "opened again while still in use");
-        slot.start(vec![slow("mic")]).unwrap();
+        open(&mut slot, vec![slow("mic")]).unwrap();
         drop(slot);
         assert_eq!(released.load(Relaxed), 5);
     }
@@ -358,7 +422,7 @@ mod tests {
             Ok(())
         });
         let mut slot = slot(ANSWER_WITHIN);
-        assert_eq!(slot.start(vec![slow, job("mic", |_| Err("in use".into()))]), Err("in use".into()));
+        assert_eq!(open(&mut slot, vec![slow, job("mic", |_| Err("in use".into()))]), Err("in use".into()));
         assert!(released.load(Relaxed));
         assert!(!slot.running() && !slot.failed());
     }
@@ -370,11 +434,11 @@ mod tests {
             Err("unplugged".into())
         });
         let mut slot = slot(ANSWER_WITHIN);
-        assert_eq!(slot.start(vec![device("cable", MS), lost]), Ok(()));
+        assert_eq!(open(&mut slot, vec![device("cable", MS), lost]), Ok(()));
         eventually("the loss is flagged", || slot.failed());
         slot.stop();
         assert!(!slot.failed());
-        assert_eq!(slot.start(vec![device("cable", MS)]), Ok(()));
+        assert_eq!(open(&mut slot, vec![device("cable", MS)]), Ok(()));
         assert!(!slot.failed());
     }
 
@@ -382,7 +446,7 @@ mod tests {
     fn an_output_goby_can_do_without_never_stops_the_voice() {
         let mut slot = slot(100 * MS);
         // Refused outright, as headphones another program holds exclusively.
-        assert_eq!(slot.start(vec![device("cable", MS), spare("phones", |_| Err("in use".into()))]), Ok(()));
+        assert_eq!(open(&mut slot, vec![device("cable", MS), spare("phones", |_| Err("in use".into()))]), Ok(()));
         assert!(slot.running() && !slot.failed());
         eventually("the headphones are given up on", || slot.spare_lost());
 
@@ -391,12 +455,12 @@ mod tests {
             post.running();
             Err("unplugged".into())
         });
-        assert_eq!(slot.start(vec![device("cable", MS), lost]), Ok(()));
+        assert_eq!(open(&mut slot, vec![device("cable", MS), lost]), Ok(()));
         eventually("the loss is noticed", || slot.spare_lost());
         assert!(slot.running() && !slot.failed(), "the cable plays on");
 
         // A start with working headphones forgets it.
-        assert_eq!(slot.start(vec![device("cable", MS), device("phones", MS)]), Ok(()));
+        assert_eq!(open(&mut slot, vec![device("cable", MS), device("phones", MS)]), Ok(()));
         assert!(!slot.spare_lost() && !slot.failed());
     }
 
@@ -414,16 +478,16 @@ mod tests {
             })
         };
         let mut slot = slot(100 * MS);
-        assert_eq!(slot.start(vec![device("cable", MS), stuck()]), Ok(()), "the cable runs all the same");
+        assert_eq!(open(&mut slot, vec![device("cable", MS), stuck()]), Ok(()), "the cable runs all the same");
         assert!(slot.running() && !slot.failed() && slot.spare_lost());
         // Still held by the thread that was let go, so it is left out rather than asked again.
-        assert_eq!(slot.start(vec![device("cable", MS), stuck()]), Ok(()));
+        assert_eq!(open(&mut slot, vec![device("cable", MS), stuck()]), Ok(()));
         assert!(slot.running() && !slot.failed() && slot.spare_lost());
         assert_eq!(asked.load(Relaxed), 1, "the hung driver was asked again");
         // It wakes up at last; the headphones can then be used again.
         answer.store(true, Relaxed);
         eventually("the late thread ends", || slot.let_go.iter().all(|c| c.ended()));
-        assert_eq!(slot.start(vec![device("cable", MS), device("phones", MS)]), Ok(()));
+        assert_eq!(open(&mut slot, vec![device("cable", MS), device("phones", MS)]), Ok(()));
         assert!(!slot.spare_lost());
     }
 }

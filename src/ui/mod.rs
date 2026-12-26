@@ -683,17 +683,9 @@ impl<H: Host> App<H> {
             targets.extend(on.map(|e| e.id.clone()).filter(|id| *id != out.id));
             self.heard_on = on.map(|e| short(&e.name).to_string());
         }
-        match self.host.start(&mic.id, self.settings.exclusive, &targets) {
-            Ok(()) => {
-                self.healthy = true;
-                self.status.clear();
-            }
-            Err(e) => {
-                self.healthy = false;
-                self.status = e;
-                self.retry_at = Some(self.host.now() + Duration::from_secs(2));
-            }
-        }
+        // Only asks: opening a device can take seconds, and `tick` hears how it went, so the
+        // window is drawn and answers while a Bluetooth headset is still waking up.
+        self.host.start(&mic.id, self.settings.exclusive, &targets);
         // Not every time: a device that will not open is tried again every two seconds.
         if before != (self.settings.input.is_empty(), self.settings.output.is_empty()) {
             self.save();
@@ -755,6 +747,20 @@ impl<H: Host> App<H> {
             self.sync_apps();
         }
         let now = self.host.now();
+        if let Some(started) = self.host.started() {
+            match started {
+                Ok(()) => {
+                    self.healthy = true;
+                    self.status.clear();
+                }
+                Err(e) => {
+                    self.healthy = false;
+                    self.status = e;
+                    self.retry_at = Some(now + Duration::from_secs(2));
+                }
+            }
+            self.dirty = true;
+        }
         if self.host.failed() && self.retry_at.is_none() {
             self.host.stop();
             self.healthy = false;

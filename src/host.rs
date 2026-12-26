@@ -103,8 +103,13 @@ pub trait Host {
     /// Gives the cable Goby's names, behind one elevation prompt.
     fn name_cable(&mut self, play: &Endpoint, record: &Endpoint);
 
-    /// Runs the voice from `mic` to `outputs` (the first is the cable or chosen output).
-    fn start(&mut self, mic: &str, exclusive: bool, outputs: &[String]) -> Result<(), String>;
+    /// Asks for the voice from `mic` to `outputs` (the first is the cable or chosen output).
+    /// Opening a device can take seconds and the window must not be held up for it, so this
+    /// returns at once and `started` says how it went.
+    fn start(&mut self, mic: &str, exclusive: bool, outputs: &[String]);
+    /// How the start went, once: None while the devices are still opening, and None again
+    /// after the answer has been given, until the next start.
+    fn started(&mut self) -> Option<Result<(), String>>;
     /// Stops it and forgets an earlier failure.
     fn stop(&mut self);
     fn running(&self) -> bool;

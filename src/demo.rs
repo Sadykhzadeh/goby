@@ -44,6 +44,8 @@ pub struct DemoHost {
     pub opened: Option<Link>,
     pub hotkeys: bool,
     pub saves: Cell<u32>,
+    /// How the last start went, until the window asks for it.
+    starting: Option<Result<(), String>>,
     autostart: bool,
     shown: Option<Params>,
     #[cfg(test)]
@@ -60,14 +62,18 @@ pub struct Faults {
     pub default_output: Option<&'static str>,
     /// Why no device opens, while there is a reason.
     pub refuse: Option<&'static str>,
+    /// A driver that is slow to answer: a start opens nothing yet and has nothing to report.
+    pub opening: bool,
     /// The output you hear yourself on does not open, while the rest of the voice runs.
     pub deaf: bool,
     /// Whether that is so right now: it was asked for and the voice runs.
     monitor_failed: bool,
     /// The device in use has just gone.
     pub lost: bool,
-    /// Whether anything is open, and each microphone and first output opened so far.
+    /// Whether the voice is set up: asked for, and neither refused nor stopped since. True
+    /// while a device is still opening, as `Host::running` is.
     pub open: bool,
+    /// Each microphone and first output opened so far.
     pub opened: Vec<(String, String)>,
 }
 
@@ -85,6 +91,7 @@ impl Default for DemoHost {
             opened: None,
             hotkeys: true,
             saves: Cell::new(0),
+            starting: None,
             autostart: false,
             shown: None,
             #[cfg(test)]
@@ -184,12 +191,21 @@ impl Host for DemoHost {
 
     fn name_cable(&mut self, _: &Endpoint, _: &Endpoint) {}
 
+    /// The sample devices open at once, so the answer is ready before `started` is asked,
+    /// unless a test says a driver is slow.
     #[cfg_attr(not(test), allow(unused_variables))]
-    fn start(&mut self, mic: &str, _: bool, outputs: &[String]) -> Result<(), String> {
+    fn start(&mut self, mic: &str, _: bool, outputs: &[String]) {
+        self.starting = None;
         #[cfg(test)]
         {
+            if self.faults.opening {
+                self.faults.lost = false;
+                self.faults.open = true;
+                return;
+            }
             if let Some(why) = self.faults.refuse {
-                return Err(why.into());
+                self.starting = Some(Err(why.into()));
+                return;
             }
             self.faults.lost = false;
             self.faults.open = true;
@@ -204,11 +220,16 @@ impl Host for DemoHost {
         if !self.live {
             self.latency = LATENCY_MS;
         }
-        Ok(())
+        self.starting = Some(Ok(()));
+    }
+
+    fn started(&mut self) -> Option<Result<(), String>> {
+        self.starting.take()
     }
 
     fn stop(&mut self) {
         self.live = false;
+        self.starting = None;
         #[cfg(test)]
         {
             self.faults.lost = false;
