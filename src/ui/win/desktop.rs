@@ -26,7 +26,7 @@ pub struct Desktop {
     pub pace: u32,
     started: Instant,
     shared: Arc<Shared>,
-    engine: Option<Engine>,
+    engine: Engine,
     /// Processes already pinned to Goby, so each is asked only once, and the cable path
     /// they were pinned to: a different cable starts the cache over.
     pinned: Vec<u32>,
@@ -45,14 +45,15 @@ pub struct Desktop {
 
 impl Desktop {
     pub fn new(hwnd: HWND) -> Desktop {
+        let shared = Arc::new(Shared::default());
         Desktop {
             hwnd,
             gfx: None,
             mica: false,
             pace: 0,
             started: Instant::now(),
-            shared: Arc::new(Shared::default()),
-            engine: None,
+            engine: Engine::new(shared.clone()),
+            shared,
             pinned: Vec::new(),
             pinned_to: String::new(),
             tray_icon: false,
@@ -116,22 +117,28 @@ impl Host for Desktop {
         }
     }
 
-    fn start(&mut self, mic: &str, exclusive: bool, outputs: &[String]) -> Result<(), String> {
-        self.engine = Some(Engine::start(mic, exclusive, outputs, self.shared.clone())?);
-        Ok(())
+    fn start(&mut self, mic: &str, exclusive: bool, outputs: &[String]) {
+        self.engine.start(mic, exclusive, outputs);
+    }
+
+    fn started(&mut self) -> Option<Result<(), String>> {
+        self.engine.started()
     }
 
     fn stop(&mut self) {
-        self.engine = None;
-        self.shared.failed.store(false, Relaxed);
+        self.engine.stop();
     }
 
     fn running(&self) -> bool {
-        self.engine.is_some()
+        self.engine.running()
     }
 
     fn failed(&self) -> bool {
-        self.shared.failed.load(Relaxed)
+        self.engine.failed()
+    }
+
+    fn monitor_failed(&self) -> bool {
+        self.engine.monitor_failed()
     }
 
     fn exclusive(&self) -> bool {

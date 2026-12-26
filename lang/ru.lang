@@ -19,6 +19,7 @@ quick.volume = Громкость
 quick.hear = Слышать себя
 quick.hear.desc = В ваших наушниках
 quick.hear.nowhere = Нет наушников
+quick.hear.failed = Не удалось открыть наушники
 shelf.all = Все
 shelf.favorites = Избранное
 favorites.empty = Отметьте голос звёздочкой или правой кнопкой мыши

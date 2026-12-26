@@ -103,13 +103,21 @@ pub trait Host {
     /// Gives the cable Goby's names, behind one elevation prompt.
     fn name_cable(&mut self, play: &Endpoint, record: &Endpoint);
 
-    /// Runs the voice from `mic` to `outputs` (the first is the cable or chosen output).
-    fn start(&mut self, mic: &str, exclusive: bool, outputs: &[String]) -> Result<(), String>;
+    /// Asks for the voice from `mic` to `outputs` (the first is the cable or chosen output).
+    /// Opening a device can take seconds and the window must not be held up for it, so this
+    /// returns at once and `started` says how it went.
+    fn start(&mut self, mic: &str, exclusive: bool, outputs: &[String]);
+    /// How the start went, once: None while the devices are still opening, and None again
+    /// after the answer has been given, until the next start.
+    fn started(&mut self) -> Option<Result<(), String>>;
     /// Stops it and forgets an earlier failure.
     fn stop(&mut self);
     fn running(&self) -> bool;
-    /// A device went away under the running voice.
+    /// A device the voice cannot do without went away under it.
     fn failed(&self) -> bool;
+    /// The voice does not reach the output you hear yourself on, although it was asked for.
+    /// It reaches the others all the same, so this is not `failed`.
+    fn monitor_failed(&self) -> bool;
     /// The microphone really runs in exclusive mode.
     fn exclusive(&self) -> bool;
     fn voice(&self, voice: usize, tone: f32, volume: f32);

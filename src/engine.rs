@@ -6,9 +6,8 @@
 //! resampler that nudges its rate to hold the ring at a fixed fill. That keeps latency
 //! flat over an hour of play.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE};
@@ -26,6 +25,7 @@ use crate::lang::{tr, trf};
 use crate::mic::Mic;
 use crate::ring::{Producer, ring};
 use crate::stream::{Blend, Reader, Sample, tap, to_mono};
+use crate::threads::{Post, Slot, Task};
 use crate::voices;
 
 pub const RATE: u32 = 48_000;
@@ -43,7 +43,6 @@ pub struct Shared {
     gate_db: AtomicU32,
     /// Share of the original voice mixed back in, 0..1.
     dry_mix: AtomicU32,
-    pub failed: AtomicBool,
     scope_in: Box<[AtomicU32]>,
     scope_out: Box<[AtomicU32]>,
     scope_pos: AtomicUsize,
@@ -70,7 +69,6 @@ impl Default for Shared {
             mic_gain_db: AtomicU32::new(0f32.to_bits()),
             gate_db: AtomicU32::new(f32::NAN.to_bits()),
             dry_mix: AtomicU32::new(0f32.to_bits()),
-            failed: AtomicBool::new(false),
             scope_in: taps(),
             scope_out: taps(),
             scope_pos: AtomicUsize::new(0),
@@ -355,95 +353,75 @@ fn audio_thread_setup() {
     crate::dsp::flush_denormals();
 }
 
-/// Bluetooth headsets can take several seconds to open.
-const ANSWER_WITHIN: Duration = Duration::from_secs(8);
-
-/// Where the audio threads tell `Engine::start` how their setup went: how many have
-/// started, and the first error.
-#[derive(Default)]
-struct Ready {
-    state: Mutex<(usize, Option<String>)>,
-    changed: Condvar,
-}
-
-impl Ready {
-    fn send(&self, result: std::result::Result<(), String>) {
-        if let Ok(mut state) = self.state.lock() {
-            match result {
-                Ok(()) => state.0 += 1,
-                Err(e) => {
-                    state.1.get_or_insert(e);
-                }
-            }
-            self.changed.notify_one();
-        }
-    }
-
-    /// Waits for `threads` threads to start, giving each next answer up to `within`.
-    fn wait(&self, threads: usize, within: Duration) -> std::result::Result<(), String> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let (mut seen, mut deadline) = (0, Instant::now() + within);
-        loop {
-            if let Some(e) = state.1.take() {
-                return Err(e);
-            }
-            if state.0 >= threads {
-                return Ok(());
-            }
-            if state.0 != seen {
-                (seen, deadline) = (state.0, Instant::now() + within);
-            }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(tr!("error.no_answer").into());
-            }
-            state = self.changed.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0;
-        }
-    }
-}
-
+/// The voice, from the microphone to every output.
 pub struct Engine {
-    stop: Arc<AtomicBool>,
-    threads: Vec<crate::Thread>,
+    shared: Arc<Shared>,
+    threads: Slot,
 }
 
 impl Engine {
-    /// `outputs[0]` is the cable; the rest (your headphones) do not count towards latency.
-    /// `exclusive` asks for the mic in exclusive mode, falling back to shared if refused.
-    pub fn start(
-        input: &str,
-        exclusive: bool,
-        outputs: &[String],
-        shared: Arc<Shared>,
-    ) -> std::result::Result<Engine, String> {
-        let stop = Arc::new(AtomicBool::new(false));
-        let mut engine = Engine { stop: stop.clone(), threads: Vec::new() };
-        let mut producers = Vec::new();
-        let ready = Arc::new(Ready::default());
+    pub fn new(shared: Arc<Shared>) -> Engine {
+        Engine { shared, threads: Slot::default() }
+    }
 
+    /// `outputs[0]` is the cable; the rest (your headphones) do not count towards latency, and
+    /// trouble with one of them leaves the voice running for everybody else.
+    /// `exclusive` asks for the mic in exclusive mode, falling back to shared if refused.
+    /// Opening the devices can take seconds, so this returns at once and `started` says how
+    /// it went.
+    pub fn start(&mut self, input: &str, exclusive: bool, outputs: &[String]) {
+        let mut producers = Vec::new();
+        let mut tasks = Vec::new();
         for (i, id) in outputs.iter().enumerate() {
             let (prod, cons) = ring(RATE as usize);
             producers.push(prod);
-            let (id, stop, shared, tx) = (id.clone(), stop.clone(), shared.clone(), ready.clone());
-            engine
-                .threads
-                .push(crate::spawn(Box::new(move || render(&id, Reader::new(cons, RATE), i == 0, &stop, &shared, tx))));
+            let (output, shared) = (id.clone(), self.shared.clone());
+            let job = move |post: &Post| {
+                audio_thread_setup();
+                render(&output, Reader::new(cons, RATE), i == 0, post, &shared).map_err(friendly)
+            };
+            tasks.push(Task { device: id.clone(), needed: i == 0, job: Box::new(job) });
         }
-        let (id, stop2, shared2, tx) = (input.to_string(), stop.clone(), shared.clone(), ready.clone());
-        engine.threads.push(crate::spawn(Box::new(move || capture(&id, exclusive, producers, &stop2, &shared2, tx))));
+        let (mic, shared) = (input.to_string(), self.shared.clone());
+        let job = move |post: &Post| {
+            audio_thread_setup();
+            capture(&mic, exclusive, producers, post, &shared).map_err(friendly)
+        };
+        tasks.push(Task { device: input.to_string(), needed: true, job: Box::new(job) });
+        self.threads.start(tasks);
+    }
 
-        ready.wait(outputs.len() + 1, ANSWER_WITHIN)?;
-        Ok(engine)
+    /// How the start went, once: None while the devices are still opening.
+    pub fn started(&mut self) -> Option<Result<(), String>> {
+        self.threads.started()
+    }
+
+    /// Releases the devices and forgets an earlier failure.
+    pub fn stop(&mut self) {
+        self.threads.stop();
+    }
+
+    pub fn running(&self) -> bool {
+        self.threads.running()
+    }
+
+    /// A device the voice cannot do without went away under it.
+    pub fn failed(&self) -> bool {
+        self.threads.failed()
+    }
+
+    /// The voice no longer reaches an output it can do without, the one you hear yourself on.
+    pub fn monitor_failed(&self) -> bool {
+        self.threads.spare_lost()
     }
 }
 
-impl Drop for Engine {
-    fn drop(&mut self) {
-        self.stop.store(true, Relaxed);
-        for t in self.threads.drain(..) {
-            t.join();
-        }
-    }
+/// "Audio error: ..." for a code Goby has no words of its own for. Windows has no text for
+/// most of the AUDCLNT codes and then hands back an empty string, which would leave the
+/// sentence hanging, so the code itself stands in for it.
+fn in_words(code: i32, message: &str) -> String {
+    let hex = format!("0x{:08X}", code as u32);
+    trf!("error.audio", &[("message", if message.is_empty() { &hex } else { message })])
 }
 
 fn friendly(e: windows::core::Error) -> String {
@@ -452,29 +430,12 @@ fn friendly(e: windows::core::Error) -> String {
         AUDCLNT_E_DEVICE_INVALIDATED => tr!("error.unplugged").into(),
         // What opening a microphone comes to while Windows' privacy page keeps it from programs.
         E_ACCESSDENIED => tr!("error.denied").into(),
-        _ => trf!("error.audio", &[("message", &e.message())]),
+        code => in_words(code.0, &e.message()),
     }
 }
 
-/// Runs `body` on an audio thread, reporting setup failures to `start` and later ones via `failed`.
-fn run(shared: &Shared, ready: &Ready, body: impl FnOnce(&mut dyn FnMut()) -> WinResult<()>) {
-    audio_thread_setup();
-    let mut reported = false;
-    let result = body(&mut || {
-        reported = true;
-        ready.send(Ok(()));
-    });
-    if let Err(e) = result {
-        if reported {
-            shared.failed.store(true, Relaxed);
-        } else {
-            ready.send(Err(friendly(e)));
-        }
-    }
-}
-
-fn render(id: &str, mut reader: Reader, measure: bool, stop: &AtomicBool, shared: &Shared, ready: Arc<Ready>) {
-    run(shared, &ready, |started| unsafe {
+fn render(id: &str, mut reader: Reader, measure: bool, post: &Post, shared: &Shared) -> WinResult<()> {
+    unsafe {
         let s = match Stream::open_low_latency(id) {
             Ok(Some(s)) => s,
             _ => Stream::open(id, 2)?,
@@ -487,9 +448,12 @@ fn render(id: &str, mut reader: Reader, measure: bool, stop: &AtomicBool, shared
         // Start from silence so the first period is not garbage.
         out.GetBuffer(queue)?;
         out.ReleaseBuffer(queue, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)?;
+        if post.stopping() {
+            return Ok(());
+        }
         s.client.Start()?;
-        started();
-        while !stop.load(Relaxed) {
+        post.running();
+        while !post.stopping() {
             s.wait();
             reader.set_target(shared.mic_packet.load(Relaxed), s.period);
             let n = queue.saturating_sub(s.client.GetCurrentPadding()?);
@@ -506,15 +470,19 @@ fn render(id: &str, mut reader: Reader, measure: bool, stop: &AtomicBool, shared
             }
         }
         Ok(())
-    });
+    }
 }
 
-fn capture(id: &str, exclusive: bool, mut outs: Vec<Producer>, stop: &AtomicBool, shared: &Shared, ready: Arc<Ready>) {
-    run(shared, &ready, |started| unsafe {
+fn capture(id: &str, exclusive: bool, mut outs: Vec<Producer>, post: &Post, shared: &Shared) -> WinResult<()> {
+    unsafe {
         let s = match exclusive.then(|| Stream::open_exclusive(id)) {
             Some(Ok(Some(s))) => s,
             _ => Stream::open(id, 1)?,
         };
+        // A device that opened too late must not change what the engine after it goes by.
+        if post.stopping() {
+            return Ok(());
+        }
         let is_exclusive = s.exclusive;
         shared.mic_exclusive.store(is_exclusive, Relaxed);
         // Shared mode hands over 10 ms packets whatever the buffer size is.
@@ -530,8 +498,8 @@ fn capture(id: &str, exclusive: bool, mut outs: Vec<Producer>, stop: &AtomicBool
         let mut block = vec![0.0f32; MAX_BLOCK];
         let mut dry = vec![0.0f32; MAX_BLOCK];
         s.client.Start()?;
-        started();
-        while !stop.load(Relaxed) {
+        post.running();
+        while !post.stopping() {
             s.wait();
             while cap.GetNextPacketSize()? > 0 {
                 let (mut data, mut n, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
@@ -584,7 +552,7 @@ fn capture(id: &str, exclusive: bool, mut outs: Vec<Producer>, stop: &AtomicBool
             }
         }
         Ok(())
-    });
+    }
 }
 
 #[cfg(test)]
@@ -601,80 +569,24 @@ mod tests {
     }
 
     #[test]
-    fn start_gives_up_when_a_thread_never_answers() {
-        let ready = Ready::default();
-        ready.send(Ok(()));
-        let t = Instant::now();
-        assert_eq!(ready.wait(2, Duration::from_millis(100)), Err(tr!("error.no_answer").into()));
-        assert!(t.elapsed() >= Duration::from_millis(100));
-    }
-
-    #[test]
-    fn each_answer_gives_the_next_thread_the_full_wait() {
-        // Three answers 150 ms apart: over the 200 ms allowed in total, within it each time.
-        let ready = Arc::new(Ready::default());
-        let late = ready.clone();
-        let threads = std::thread::spawn(move || {
-            for _ in 0..3 {
-                std::thread::sleep(Duration::from_millis(150));
-                late.send(Ok(()));
-            }
-        });
-        assert_eq!(ready.wait(3, Duration::from_millis(200)), Ok(()));
-        threads.join().unwrap();
-    }
-
-    /// Runs a fake audio thread body the way `render` and `capture` do.
-    fn fake(body: impl FnOnce(&mut dyn FnMut()) -> WinResult<()> + Send + 'static) -> (Ready, Shared) {
-        std::thread::spawn(move || {
-            let (ready, shared) = (Ready::default(), Shared::default());
-            run(&shared, &ready, body);
-            (ready, shared)
-        })
-        .join()
-        .unwrap()
-    }
-
-    #[test]
-    fn a_setup_failure_reaches_start_in_words() {
-        let (ready, shared) = fake(|_| Err(AUDCLNT_E_DEVICE_IN_USE.into()));
-        assert_eq!(ready.wait(1, Duration::from_secs(1)), Err(tr!("error.in_use").into()));
-        assert!(!shared.failed.load(Relaxed));
-
-        let (ready, _) = fake(|_| Err(E_ACCESSDENIED.into()));
-        assert_eq!(ready.wait(1, Duration::from_secs(1)), Err(tr!("error.denied").into()));
-
+    fn a_device_error_is_put_in_words() {
+        assert_eq!(friendly(AUDCLNT_E_DEVICE_IN_USE.into()), tr!("error.in_use"));
+        assert_eq!(friendly(AUDCLNT_E_DEVICE_INVALIDATED.into()), tr!("error.unplugged"));
+        assert_eq!(friendly(E_ACCESSDENIED.into()), tr!("error.denied"));
         let e = windows::core::Error::from(windows::Win32::Foundation::E_FAIL);
-        let (ready, _) = fake(move |_| Err(e));
-        let message = windows::core::Error::from(windows::Win32::Foundation::E_FAIL).message();
-        let words = trf!("error.audio", &[("message", &message)]);
-        assert_eq!(ready.wait(1, Duration::from_secs(1)), Err(words));
+        let words = trf!("error.audio", &[("message", &e.message())]);
+        assert!(!e.message().is_empty(), "Windows has its own text for E_FAIL");
+        assert_eq!(friendly(e), words);
     }
 
     #[test]
-    fn a_failure_after_start_is_flagged_instead() {
-        let (ready, shared) = fake(|started| {
-            started();
-            Err(AUDCLNT_E_DEVICE_INVALIDATED.into())
-        });
-        assert_eq!(ready.wait(1, Duration::from_secs(1)), Ok(()));
-        assert!(shared.failed.load(Relaxed));
-    }
-
-    #[test]
-    fn dropping_the_engine_stops_and_joins_its_threads() {
-        let stop = Arc::new(AtomicBool::new(false));
-        let done = Arc::new(AtomicBool::new(false));
-        let (seen, finished) = (stop.clone(), done.clone());
-        let thread = crate::spawn(Box::new(move || {
-            while !seen.load(Relaxed) {
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-            finished.store(true, Relaxed);
-        }));
-        drop(Engine { stop, threads: vec![thread] });
-        assert!(done.load(Relaxed));
+    fn a_code_windows_has_no_text_for_is_still_shown() {
+        // windows-result hands back an empty message for a code Windows knows no text for.
+        let code = 0x8889_000Au32 as i32;
+        let shown = in_words(code, "");
+        assert_ne!(shown, trf!("error.audio", &[("message", "")]), "the sentence is left hanging");
+        assert!(shown.ends_with("0x8889000A"), "{shown}");
+        assert_eq!(in_words(code, "Busy"), trf!("error.audio", &[("message", "Busy")]), "Windows' own text is kept");
     }
 
     #[test]
@@ -733,6 +645,7 @@ mod probe {
 #[cfg(test)]
 mod live {
     use super::*;
+    use std::time::Duration;
 
     /// Lists who records from which microphone right now; reads only.
     /// `cargo test --release who_records -- --ignored --nocapture`
@@ -759,7 +672,15 @@ mod live {
         let shared = Arc::new(Shared::default());
         shared.set(voices::index_of("minion").unwrap(), 0.0, 1.0);
         let exclusive = std::env::var("GOBY_SHARED").is_err();
-        let engine = Engine::start(&mic.id, exclusive, std::slice::from_ref(&cable.id), shared.clone()).expect("start");
+        let mut engine = Engine::new(shared.clone());
+        engine.start(&mic.id, exclusive, std::slice::from_ref(&cable.id));
+        let started = loop {
+            match engine.started() {
+                Some(answer) => break answer,
+                None => std::thread::sleep(Duration::from_millis(10)),
+            }
+        };
+        started.expect("start");
         std::thread::sleep(Duration::from_secs(1));
         let mut samples = Vec::new();
         let mut parts = Vec::new();
@@ -768,6 +689,7 @@ mod live {
             samples.push(shared.latency_ms());
             parts.push([&shared.mic_frames, &shared.effect_frames, &shared.queued_frames].map(|a| a.load(Relaxed)));
         }
+        let failed = engine.failed();
         drop(engine);
         let avg = samples.iter().sum::<f32>() / samples.len() as f32;
         let (min, max) = samples.iter().fold((f32::MAX, 0f32), |(a, b), s| (a.min(*s), b.max(*s)));
@@ -777,7 +699,7 @@ mod live {
             cable.name,
             shared.underruns.load(Relaxed),
             shared.mic_exclusive.load(Relaxed),
-            shared.failed.load(Relaxed)
+            failed
         );
         let avg_ms = |k: usize| {
             parts.iter().map(|p: &[u32; 3]| p[k] as f32).sum::<f32>() / parts.len() as f32 / RATE as f32 * 1000.0
@@ -788,7 +710,7 @@ mod live {
             avg_ms(1),
             avg_ms(2)
         );
-        assert!(!shared.failed.load(Relaxed));
+        assert!(!failed);
     }
 }
 
