@@ -10,6 +10,11 @@ use crate::fx::{
 };
 use crate::mic::limit_at;
 
+/// Closest a read tap may come to the newest sample: `tap` reads two samples past its own
+/// position for the cubic, so from here on it is reading audio that has been written. The
+/// taps are steered to keep well behind it; this is the wall, not the aim.
+const TAP_FLOOR: f32 = 2.0;
+
 /// Delay-line pitch shifter with correlation-aligned jumps (WSOLA in a ring).
 ///
 /// A read tap drifts through the delay line at `1 - ratio` samples per sample.
@@ -180,10 +185,16 @@ impl PitchShifter {
                 self.delay = next;
                 None
             } else {
-                Some((next + drift, t + 1, len))
+                Some(((next + drift).max(TAP_FLOOR), t + 1, len))
             };
         }
         self.delay += drift;
+        // How far a tap may still travel is worked out from the ratio it had when its fade
+        // began. Raise the ratio a long way in the middle of a word (a saved voice an octave
+        // up, End on the pitch slider, a fast drag) and the fade in flight no longer fits:
+        // the tap would pass the newest sample and read the oldest audio in the ring instead,
+        // which is heard as a click. Held here it plays the live voice until the fade is over.
+        self.delay = self.delay.max(TAP_FLOOR);
 
         if self.fade.is_none() {
             // Far up the tap races towards the write head: over a full-length fade it
@@ -1113,6 +1124,42 @@ mod tests {
             }
             let off = 1.0 - harmonics / total;
             assert!(off < 0.5, "{semis:+} st: {:.0} % off the harmonics", off * 100.0);
+        }
+    }
+
+    /// A pitch raised a long way in the middle of a word: a saved voice with the same recipe
+    /// an octave up, a double click or End on the pitch slider, a fast drag. The ratio changes
+    /// between two blocks while the tap is wherever it happens to be, and the output must not
+    /// step any harder than the voice itself does at either pitch.
+    #[test]
+    fn a_large_jump_up_in_pitch_does_not_click() {
+        let f0 = 130.0f32;
+        let input: Vec<f32> = (0..SR as usize)
+            .map(|i| {
+                (1..8).map(|h| (i as f32 * f0 * h as f32 * 2.0 * PI / SR as f32).sin() / h as f32).sum::<f32>() * 0.2
+            })
+            .collect();
+        let steepest = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+        let play = |semis: f32, x: &[f32], p: &mut PitchShifter| {
+            p.set_ratio(2f32.powf(semis / 12.0));
+            x.iter().map(|s| p.process(*s)).collect::<Vec<f32>>()
+        };
+        for (from, to) in [(1.0f32, 12.0f32), (-1.0, 12.0), (5.0, 19.0)] {
+            // The steepest step either pitch makes on its own, with nothing changing.
+            let steady = [from, to]
+                .map(|semis| steepest(&play(semis, &input, &mut PitchShifter::new(SR))[SR as usize / 4..]))
+                .into_iter()
+                .fold(0.0f32, f32::max);
+            // Changes all over the tap's own sawtooth, which is a few hundred samples long.
+            for moment in 0..40 {
+                let at = SR as usize / 4 + moment * 149;
+                let mut p = PitchShifter::new(SR);
+                let mut out = play(from, &input[..at], &mut p);
+                out.extend(play(to, &input[at..at + 2400], &mut p));
+                assert!(p.delay >= TAP_FLOOR, "{from:+} to {to:+} st: the tap reached {}", p.delay);
+                let step = steepest(&out[at - 1..]);
+                assert!(step <= steady * 1.5, "{from:+} to {to:+} st at frame {at}: step {step}, steady {steady}");
+            }
         }
     }
 
