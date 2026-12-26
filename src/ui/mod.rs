@@ -303,6 +303,8 @@ pub struct App<H: Host> {
     /// What the "Hear myself" switch says underneath: the output it plays on, or why it does
     /// not. None while it is off or there is nowhere to play.
     heard_on: Option<String>,
+    /// That output's id, to notice when Windows' default moves somewhere else.
+    heard_id: Option<String>,
     /// Re-read device names a moment after the elevated rename was started.
     recheck_at: Option<Duration>,
 
@@ -422,6 +424,7 @@ impl<H: Host> App<H> {
             cable_opened: false,
             cable_found: None,
             heard_on: None,
+            heard_id: None,
             mouse: (-1.0, -1.0),
             pointed: false,
             hover: Hit::None,
@@ -652,17 +655,41 @@ impl<H: Host> App<H> {
         if self.inputs.is_empty() { tr!("status.no_mic") } else { tr!("status.no_output") }
     }
 
+    /// Where you hear yourself: Windows' default output, so that it is where the rest of your
+    /// sound comes out. Installing the cable can make that the cable itself, where nobody
+    /// hears anything: then the output in use, or the first one that is not it.
+    fn heard_through(&mut self, out: &Endpoint) -> Option<Endpoint> {
+        let default = self.host.default_device(false);
+        let cable = self.cable.as_ref().map(|(play, _)| play.id.clone()).unwrap_or_default();
+        default.into_iter().chain([out.clone()]).chain(self.outputs.iter().cloned()).find(|e| e.id != cable)
+    }
+
+    /// Windows' default output can move while Goby runs, and "Hear myself" has to follow it:
+    /// you want to hear yourself where the rest of your sound comes out, not in the headphones
+    /// you have since taken off. Only looks while the switch is on.
+    fn follow_default_output(&mut self) {
+        if !self.settings.monitor || self.retry_at.is_some() || !self.host.running() {
+            return;
+        }
+        let Some(out) = self.outputs.get(self.output).cloned() else { return };
+        if self.heard_through(&out).map(|e| e.id) != self.heard_id {
+            self.refresh_devices();
+            self.restart();
+        }
+    }
+
     fn restart(&mut self) {
         // Release the devices before opening them again.
         self.host.stop();
         self.retry_at = None;
-        self.heard_on = None;
+        (self.heard_on, self.heard_id) = (None, None);
         let (Some(mic), Some(out)) = (self.inputs.get(self.input), self.outputs.get(self.output)) else {
             self.healthy = false;
             self.status = self.missing().into();
             self.dirty = true;
             return;
         };
+        let (mic, out) = (mic.clone(), out.clone());
         // A device opened in place of an unplugged one is not a choice: the setting keeps
         // naming the one to go back to. Only a first run with nothing chosen adopts these, and
         // of the outputs only the cable: until it is installed, any other just stands in.
@@ -675,13 +702,10 @@ impl<H: Host> App<H> {
         }
         let mut targets = vec![out.id.clone()];
         if self.settings.monitor {
-            // Windows' default output. Installing the cable can make that the cable itself, where
-            // nobody hears anything: then the output in use, or the first one that is not it.
-            let real = |e: &Endpoint| self.cable.as_ref().is_none_or(|(play, _)| play.id != e.id);
-            let default = self.host.default_device(false);
-            let on = default.iter().chain([out]).chain(&self.outputs).find(|e| real(e));
-            targets.extend(on.map(|e| e.id.clone()).filter(|id| *id != out.id));
-            self.heard_on = on.map(|e| short(&e.name).to_string());
+            let on = self.heard_through(&out);
+            targets.extend(on.as_ref().map(|e| e.id.clone()).filter(|id| *id != out.id));
+            self.heard_on = on.as_ref().map(|e| short(&e.name).to_string());
+            self.heard_id = on.map(|e| e.id);
         }
         // Only asks: opening a device can take seconds, and `tick` hears how it went, so the
         // window is drawn and answers while a Bluetooth headset is still waking up.
@@ -780,6 +804,7 @@ impl<H: Host> App<H> {
         if now.saturating_sub(self.apps_at) >= Duration::from_secs(2) {
             self.sync_apps();
             self.rejoin_chosen_devices();
+            self.follow_default_output();
         }
         if self.recheck_at.is_some_and(|t| now >= t) {
             self.recheck_at = None;

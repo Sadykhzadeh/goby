@@ -194,6 +194,20 @@ fn a_device_that_will_not_open_is_tried_again_until_it_does() {
     assert_eq!(app.host.faults.opened.len(), opened + 1, "opened once, then left alone");
 }
 
+#[test]
+fn hearing_yourself_moves_with_windows_default_output() {
+    let s = Settings { monitor: true, ..demo::settings() };
+    let (mut app, _) = window(s, false, WIDTH);
+    assert!(drawn(&mut app).iter().any(|t| t == "Headphones"), "Windows' default output at first");
+    let opened = app.host.faults.opened.len();
+    app.host.faults.default_output = Some("speakers");
+    wait(&mut app, 3);
+    assert!(drawn(&mut app).iter().any(|t| t == "Speakers"), "where the rest of the sound goes now");
+    assert_eq!(app.host.faults.opened.len(), opened + 1, "opened again once");
+    wait(&mut app, 6);
+    assert_eq!(app.host.faults.opened.len(), opened + 1, "and not again while it stays there");
+}
+
 /// A Bluetooth headset can take seconds to open, and the window must not wait for it.
 #[test]
 fn the_window_is_there_and_works_while_a_device_is_still_opening() {
