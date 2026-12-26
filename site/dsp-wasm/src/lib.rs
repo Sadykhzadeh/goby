@@ -58,6 +58,9 @@ mod settings;
 mod startup;
 #[path = "../../../src/theme.rs"]
 mod theme;
+#[cfg(test)]
+#[path = "../../../src/threads.rs"]
+mod threads;
 #[path = "../../../src/ui/mod.rs"]
 mod ui;
 mod window;
@@ -65,6 +68,12 @@ mod window;
 use dsp::Voice;
 use mic::Mic;
 use stream::Blend;
+
+/// Stands in for the app's `spawn`, which starts a thread through Win32.
+#[cfg(test)]
+fn spawn(work: Box<dyn FnOnce() + Send>) {
+    std::thread::spawn(work);
+}
 
 /// Largest block `process` takes; an AudioWorklet render quantum is 128 frames.
 const MAX_BLOCK: usize = 1024;

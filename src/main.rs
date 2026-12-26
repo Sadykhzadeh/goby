@@ -19,6 +19,7 @@ mod recent;
 mod settings;
 mod startup;
 mod theme;
+mod threads;
 mod tray;
 mod ui;
 mod update;
@@ -27,33 +28,14 @@ mod voices;
 // The voices themselves live in crates/dsp, built at full speed whatever this crate is built for.
 use goby_dsp::{dsp, fx, mic, ring, stream};
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::System::Threading::{
-    CreateThread, INFINITE, STACK_SIZE_PARAM_IS_A_RESERVATION, WaitForSingleObject,
-};
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::System::Threading::{CreateThread, STACK_SIZE_PARAM_IS_A_RESERVATION};
 
 type Work = Box<dyn FnOnce() + Send>;
 
-/// A thread started by `spawn`; dropping it lets the thread run on unwatched.
-struct Thread(HANDLE);
-
-impl Thread {
-    fn join(self) {
-        unsafe { WaitForSingleObject(self.0, INFINITE) };
-    }
-}
-
-impl Drop for Thread {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
-
 /// Starts a thread straight through Win32: std's thread::spawn brings start-up, naming
 /// and result plumbing that nothing here uses. The stack is 2 MiB, as std's would be.
-fn spawn(work: Work) -> Thread {
+fn spawn(work: Work) {
     unsafe extern "system" fn start(work: *mut std::ffi::c_void) -> u32 {
         unsafe { Box::from_raw(work as *mut Work)() };
         0
@@ -61,7 +43,10 @@ fn spawn(work: Work) -> Thread {
     let work = Box::into_raw(Box::new(work));
     let flags = STACK_SIZE_PARAM_IS_A_RESERVATION;
     match unsafe { CreateThread(None, 2 << 20, Some(start), Some(work as _), flags, None) } {
-        Ok(handle) => Thread(handle),
+        // The thread runs on without the handle.
+        Ok(handle) => {
+            let _ = unsafe { CloseHandle(handle) };
+        }
         Err(e) => {
             drop(unsafe { Box::from_raw(work) });
             panic!("failed to spawn thread: {e}")
