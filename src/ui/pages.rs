@@ -396,8 +396,9 @@ impl<H: Host> App<H> {
             } else {
                 g.stroke(r, 4.0, th.card_stroke(), 1.0);
             }
-            // The icon is the voice's own waveform.
-            let wave = &self.glyphs[self.voice_of(f)];
+            // The icon is the voice's own waveform, rendered the first time it is in view.
+            let voice = self.voice_of(f);
+            let wave = self.glyphs.get(voice);
             let (gl, gw, gy) = (r.l + 14.0, r.w() - 28.0, r.t + 24.0);
             let last = (wave.len() - 1) as f32;
             let pts: Vec<(f32, f32)> =

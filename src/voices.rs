@@ -247,29 +247,53 @@ pub fn index_of(id: &str) -> Option<usize> {
     ALL.iter().position(|v| v.id == id)
 }
 
-/// Every voice's own waveform for its icon, in `ALL` order: a buzzy test tone run through
-/// the recipe, `points` samples from the last 20 ms, normalised to -1..1.
-pub fn glyphs(points: usize) -> Vec<Vec<f32>> {
+/// The voices' own waveforms for their icons: a buzzy test tone run through each recipe,
+/// `points` samples from the last 20 ms, normalised to -1..1.
+///
+/// Each one is made the first time it is drawn. Rendering all of them takes about 25 ms,
+/// and a window that waited for that before it appeared paid it for the seventy-odd tiles
+/// no screen shows at once, or into the notification area for tiles nobody ever sees.
+pub struct Glyphs {
+    points: usize,
+    /// The same tone for every voice, so it is made once: a third of the work.
+    tone: Vec<f32>,
+    /// A voice's waveform, in `ALL` order; empty until it has been asked for.
+    made: Vec<Vec<f32>>,
+}
+
+impl Glyphs {
     const SR: u32 = 48_000;
-    // The same tone for every voice, so it is made once: a third of the work at startup.
-    let tone: Vec<f32> = (0..SR as usize / 8)
-        .map(|i| {
-            let t = i as f32 / SR as f32;
-            (1..6).map(|h| (t * 140.0 * h as f32 * std::f32::consts::TAU).sin() / h as f32).sum::<f32>() * 0.3
-        })
-        .collect();
-    let mut buf = tone.clone();
-    ALL.iter()
-        .map(|def| {
-            let mut voice = Voice::new(SR);
-            voice.set(&def.recipe(), 0.0, 1.0);
-            buf.copy_from_slice(&tone);
+
+    pub fn new(points: usize) -> Self {
+        let tone = (0..Self::SR as usize / 8)
+            .map(|i| {
+                let t = i as f32 / Self::SR as f32;
+                (1..6).map(|h| (t * 140.0 * h as f32 * std::f32::consts::TAU).sin() / h as f32).sum::<f32>() * 0.3
+            })
+            .collect();
+        Self { points, tone, made: vec![Vec::new(); ALL.len()] }
+    }
+
+    /// The waveform of voice `i`, rendered here if this is the first time it is wanted.
+    pub fn get(&mut self, i: usize) -> &[f32] {
+        if self.made[i].is_empty() {
+            let mut buf = self.tone.clone();
+            let mut voice = Voice::new(Self::SR);
+            voice.set(&ALL[i].recipe(), 0.0, 1.0);
             voice.process(&mut buf);
-            let tail = &buf[buf.len() - SR as usize / 50..];
+            let tail = &buf[buf.len() - Self::SR as usize / 50..];
             let peak = tail.iter().fold(1e-6f32, |m, s| m.max(s.abs()));
-            (0..points).map(|i| tail[i * tail.len() / points] / peak).collect()
-        })
-        .collect()
+            let wave = (0..self.points).map(|k| tail[k * tail.len() / self.points] / peak).collect();
+            self.made[i] = wave;
+        }
+        &self.made[i]
+    }
+
+    /// How many of them have been rendered so far.
+    #[cfg(test)]
+    pub fn rendered(&self) -> usize {
+        self.made.iter().filter(|g| !g.is_empty()).count()
+    }
 }
 
 #[cfg(test)]
@@ -524,10 +548,13 @@ mod tests {
 
     #[test]
     fn glyphs_are_normalised() {
-        for (def, g) in ALL.iter().zip(glyphs(64)) {
+        let mut glyphs = Glyphs::new(64);
+        for (i, def) in ALL.iter().enumerate() {
+            let g = glyphs.get(i);
             assert_eq!(g.len(), 64);
             assert!(g.iter().all(|s| s.abs() <= 1.0 + 1e-6), "{}", def.id);
         }
+        assert_eq!(glyphs.rendered(), ALL.len());
     }
 
     /// `cargo test --release realtime_factor -- --ignored --nocapture`

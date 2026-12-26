@@ -74,7 +74,10 @@ microphone ──WASAPI (shared, 10 ms)────▶ gain + gate ─▶ voice 
   keep the ring at one microphone packet plus 2 ms, so latency stays flat for hours
   instead of creeping or clicking. When the output takes much smaller bites than the
   microphone delivers (10 ms shared-mode packets into the cable's 2.67 ms periods), half
-  a packet plus one output period plus 2 ms is enough, and that is what it aims for.
+  a packet plus one output period plus 2 ms is enough, and that is what it aims for. An
+  output that takes bigger bites than the microphone delivers (headphones with only a
+  10 ms period, fed by *Low latency*'s 3 ms packets) empties a whole period at every
+  wake-up, so for those the ring holds one output period plus 2 ms instead.
 - **Pitch** is a delay-line shifter with correlation-aligned jumps, essentially WSOLA
   inside a ring buffer. When the read tap runs out of room it jumps by one pitch period,
   found by cross-correlation, so the short crossfade adds instead of cancelling. Shifting

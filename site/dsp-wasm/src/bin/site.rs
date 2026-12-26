@@ -33,11 +33,13 @@ const SIZE_KB: &str = "385";
 /// The hero eases between the voices' waveforms: [[name, [points]], ...], 60 points each, in
 /// hundredths (the page divides by 100 again, so -0.44 is written -44).
 fn hero() -> String {
+    let mut glyphs = voices::Glyphs::new(60);
     let rows: Vec<String> = voices::ALL
         .iter()
-        .zip(voices::glyphs(60))
-        .map(|(v, g)| {
-            let points: Vec<String> = g.iter().map(|x| format!("{}", (x * 100.0).round() as i64)).collect();
+        .enumerate()
+        .map(|(i, v)| {
+            let points: Vec<String> =
+                glyphs.get(i).iter().map(|x| format!("{}", (x * 100.0).round() as i64)).collect();
             format!("[\"{}\",[{}]]", v.name(), points.join(","))
         })
         .collect();

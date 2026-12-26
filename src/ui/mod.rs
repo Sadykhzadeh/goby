@@ -268,6 +268,9 @@ pub struct App<H: Host> {
     dpi: f32,
 
     settings: Settings,
+    /// The settings as the file holds them, once this run has written it. `None` until then,
+    /// because there may be no file yet and the first save has to make one.
+    saved: Option<Settings>,
     inputs: Vec<Endpoint>,
     outputs: Vec<Endpoint>,
     input: usize,
@@ -344,7 +347,7 @@ pub struct App<H: Host> {
     tab_w: Anim,
     tab_widths: Vec<f32>,
     latency: f32,
-    glyphs: Vec<Vec<f32>>,
+    glyphs: voices::Glyphs,
     raw: Box<[f32; SCOPE_LEN]>,
     voiced: Box<[f32; SCOPE_LEN]>,
     /// Something changed since the last frame was drawn.
@@ -400,6 +403,7 @@ impl<H: Host> App<H> {
             dpi,
             voice: voices::index_of(&settings.voice).unwrap_or(1),
             settings,
+            saved: None,
             inputs: Vec::new(),
             outputs: Vec::new(),
             input: 0,
@@ -447,7 +451,7 @@ impl<H: Host> App<H> {
             tab_w: Anim::default(),
             tab_widths: Vec::new(),
             latency: 0.0,
-            glyphs: voices::glyphs(48),
+            glyphs: voices::Glyphs::new(48),
             raw: Box::new([0.0; SCOPE_LEN]),
             voiced: Box::new([0.0; SCOPE_LEN]),
             dirty: true,
@@ -479,7 +483,14 @@ impl<H: Host> App<H> {
         app
     }
 
-    fn save(&self) {
+    /// Writes the settings, unless the file already holds them. Each write waits for the disk
+    /// and may sleep up to 60 ms doing it, here on the window's thread, and an arrow held down
+    /// on a slider or a tile picked again asks for one at every repeat.
+    fn save(&mut self) {
+        if self.saved.as_ref() == Some(&self.settings) {
+            return;
+        }
+        self.saved = Some(self.settings.clone());
         self.host.save(&self.settings);
     }
 
@@ -575,9 +586,10 @@ impl<H: Host> App<H> {
         if play.name.starts_with("Goby") || self.settings.cable_named_tried {
             return;
         }
+        let (play, record) = (play.clone(), record.clone());
         self.settings.cable_named_tried = true;
-        self.host.save(&self.settings);
-        self.host.name_cable(play, record);
+        self.save();
+        self.host.name_cable(&play, &record);
         self.recheck_at = Some(self.host.now() + Duration::from_secs(4));
     }
 
