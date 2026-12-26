@@ -347,7 +347,7 @@ pub struct App<H: Host> {
     tab_w: Anim,
     tab_widths: Vec<f32>,
     latency: f32,
-    glyphs: Vec<Vec<f32>>,
+    glyphs: voices::Glyphs,
     raw: Box<[f32; SCOPE_LEN]>,
     voiced: Box<[f32; SCOPE_LEN]>,
     /// Something changed since the last frame was drawn.
@@ -451,7 +451,7 @@ impl<H: Host> App<H> {
             tab_w: Anim::default(),
             tab_widths: Vec::new(),
             latency: 0.0,
-            glyphs: voices::glyphs(48),
+            glyphs: voices::Glyphs::new(48),
             raw: Box::new([0.0; SCOPE_LEN]),
             voiced: Box::new([0.0; SCOPE_LEN]),
             dirty: true,

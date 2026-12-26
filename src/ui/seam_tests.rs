@@ -1187,3 +1187,19 @@ fn settings_are_written_only_when_they_changed() {
     app.choose(Fav::Voice(v), false);
     assert_eq!(app.host.saves.get(), saves, "picking the voice that already plays writes it again");
 }
+
+/// Rendering all the waveforms takes about 25 ms, which the window used to pay before it
+/// appeared at all, and again for every tile no screen shows at once. Only what is in view
+/// is rendered, and each one only once.
+#[test]
+fn only_the_waveforms_in_view_are_rendered() {
+    let mut app = App::new(DemoHost::default(), demo::settings(), Theme::new(true, [0; 7]), 96.0);
+    assert_eq!(app.glyphs.rendered(), 0, "every waveform is rendered before the window is shown");
+    app.resize(WIDTH, MIN_H);
+    app.draw(&Record::default());
+    let shown = app.glyphs.rendered();
+    assert!(shown > 0, "the tiles in view have no waveform");
+    assert!(shown < voices::ALL.len(), "{shown} of {} rendered for one screen", voices::ALL.len());
+    app.draw(&Record::default());
+    assert_eq!(app.glyphs.rendered(), shown, "the same tiles are rendered again every frame");
+}
