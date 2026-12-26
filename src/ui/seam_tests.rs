@@ -1161,3 +1161,29 @@ fn tab_goes_on_from_what_the_mouse_clicked() {
     app.key(Key::BackTab);
     assert_eq!(app.focus, before(Hit::Toggle(Switch::Effect)));
 }
+
+/// Each write of settings.ini waits for the disk, here on the window's thread, so the window
+/// stops for it. An arrow held down on a slider repeats about thirty times a second and once
+/// the slider is at its end none of those repeats changes anything; nor does picking the voice
+/// that already plays, from the gallery or the notification area.
+#[test]
+fn settings_are_written_only_when_they_changed() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.keyboard = true;
+    app.focus = Hit::Slider(Knob::Tone);
+    app.key(Key::End);
+    let (saves, top) = (app.host.saves.get(), app.settings.semitones);
+    for _ in 0..30 {
+        app.key(Key::Right);
+    }
+    assert_eq!(app.settings.semitones, top, "the slider went past its own end");
+    assert_eq!(app.host.saves.get(), saves, "a held arrow writes settings.ini at every repeat");
+    app.key(Key::Left);
+    assert!(app.host.saves.get() > saves, "a step that does move the pitch is not kept");
+
+    let v = app.voice;
+    app.choose(Fav::Voice(v), false);
+    let saves = app.host.saves.get();
+    app.choose(Fav::Voice(v), false);
+    assert_eq!(app.host.saves.get(), saves, "picking the voice that already plays writes it again");
+}
