@@ -133,6 +133,10 @@ impl Host for Desktop {
         self.engine.failed()
     }
 
+    fn monitor_failed(&self) -> bool {
+        self.engine.monitor_failed()
+    }
+
     fn exclusive(&self) -> bool {
         self.shared.mic_exclusive.load(Relaxed)
     }

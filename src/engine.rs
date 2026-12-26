@@ -25,7 +25,7 @@ use crate::lang::{tr, trf};
 use crate::mic::Mic;
 use crate::ring::{Producer, ring};
 use crate::stream::{Blend, Reader, Sample, tap, to_mono};
-use crate::threads::{Job, Post, Slot};
+use crate::threads::{Post, Slot, Task};
 use crate::voices;
 
 pub const RATE: u32 = 48_000;
@@ -364,11 +364,12 @@ impl Engine {
         Engine { shared, threads: Slot::default() }
     }
 
-    /// `outputs[0]` is the cable; the rest (your headphones) do not count towards latency.
+    /// `outputs[0]` is the cable; the rest (your headphones) do not count towards latency, and
+    /// trouble with one of them leaves the voice running for everybody else.
     /// `exclusive` asks for the mic in exclusive mode, falling back to shared if refused.
     pub fn start(&mut self, input: &str, exclusive: bool, outputs: &[String]) -> Result<(), String> {
         let mut producers = Vec::new();
-        let mut jobs: Vec<(String, Job)> = Vec::new();
+        let mut tasks = Vec::new();
         for (i, id) in outputs.iter().enumerate() {
             let (prod, cons) = ring(RATE as usize);
             producers.push(prod);
@@ -377,15 +378,15 @@ impl Engine {
                 audio_thread_setup();
                 render(&output, Reader::new(cons, RATE), i == 0, post, &shared).map_err(friendly)
             };
-            jobs.push((id.clone(), Box::new(job)));
+            tasks.push(Task { device: id.clone(), needed: i == 0, job: Box::new(job) });
         }
         let (mic, shared) = (input.to_string(), self.shared.clone());
         let job = move |post: &Post| {
             audio_thread_setup();
             capture(&mic, exclusive, producers, post, &shared).map_err(friendly)
         };
-        jobs.push((input.to_string(), Box::new(job)));
-        self.threads.start(jobs)
+        tasks.push(Task { device: input.to_string(), needed: true, job: Box::new(job) });
+        self.threads.start(tasks)
     }
 
     /// Releases the devices and forgets an earlier failure.
@@ -397,9 +398,14 @@ impl Engine {
         self.threads.running()
     }
 
-    /// A device went away under the running voice.
+    /// A device the voice cannot do without went away under it.
     pub fn failed(&self) -> bool {
         self.threads.failed()
+    }
+
+    /// The voice no longer reaches an output it can do without, the one you hear yourself on.
+    pub fn monitor_failed(&self) -> bool {
+        self.threads.spare_lost()
     }
 }
 

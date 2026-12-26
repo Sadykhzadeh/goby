@@ -195,6 +195,22 @@ fn a_device_that_will_not_open_is_tried_again_until_it_does() {
 }
 
 #[test]
+fn trouble_with_the_headphones_leaves_the_voice_running_and_says_so_at_the_switch() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.host.faults.deaf = true;
+    app.flip(Switch::Monitor);
+    app.tick();
+    assert!(app.healthy && app.status.is_empty(), "{:?}", app.status);
+    assert!(app.host.faults.open && !app.host.failed(), "the cable plays on");
+    assert!(drawn(&mut app).contains(&"Headphones could not be opened".to_string()));
+    // Not a failure, so the window does not stop everything and open it all again every 2 s.
+    let opened = app.host.faults.opened.len();
+    wait(&mut app, 7);
+    assert_eq!(app.host.faults.opened.len(), opened);
+    assert!(app.healthy && app.host.faults.open);
+}
+
+#[test]
 fn a_first_microphone_plugged_in_while_goby_is_open_starts_it() {
     // A desktop with no microphone at all, and nothing chosen yet.
     let mut host = DemoHost::default();

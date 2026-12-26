@@ -300,7 +300,8 @@ pub struct App<H: Host> {
     cable_opened: bool,
     /// When a cable installed while Goby was open was found, to say so for a while.
     cable_found: Option<Duration>,
-    /// The output "Hear myself" plays on; none while it is off or there is nowhere to play.
+    /// What the "Hear myself" switch says underneath: the output it plays on, or why it does
+    /// not. None while it is off or there is nowhere to play.
     heard_on: Option<String>,
     /// Re-read device names a moment after the elevated rename was started.
     recheck_at: Option<Duration>,
@@ -760,6 +761,15 @@ impl<H: Host> App<H> {
             self.status = tr!("status.lost").into();
             self.retry_at = Some(now + Duration::from_secs(2));
             self.dirty = true;
+        }
+        // Only the output you hear yourself on: everybody else still hears the voice, so say it
+        // where that switch is rather than stop and retry.
+        if self.settings.monitor && self.host.monitor_failed() {
+            let deaf = tr!("quick.hear.failed");
+            if self.heard_on.as_deref() != Some(deaf) {
+                self.heard_on = Some(deaf.into());
+                self.dirty = true;
+            }
         }
         if now.saturating_sub(self.apps_at) >= Duration::from_secs(2) {
             self.sync_apps();

@@ -108,8 +108,11 @@ pub trait Host {
     /// Stops it and forgets an earlier failure.
     fn stop(&mut self);
     fn running(&self) -> bool;
-    /// A device went away under the running voice.
+    /// A device the voice cannot do without went away under it.
     fn failed(&self) -> bool;
+    /// The voice does not reach the output you hear yourself on, although it was asked for.
+    /// It reaches the others all the same, so this is not `failed`.
+    fn monitor_failed(&self) -> bool;
     /// The microphone really runs in exclusive mode.
     fn exclusive(&self) -> bool;
     fn voice(&self, voice: usize, tone: f32, volume: f32);

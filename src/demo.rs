@@ -60,6 +60,10 @@ pub struct Faults {
     pub default_output: Option<&'static str>,
     /// Why no device opens, while there is a reason.
     pub refuse: Option<&'static str>,
+    /// The output you hear yourself on does not open, while the rest of the voice runs.
+    pub deaf: bool,
+    /// Whether that is so right now: it was asked for and the voice runs.
+    monitor_failed: bool,
     /// The device in use has just gone.
     pub lost: bool,
     /// Whether anything is open, and each microphone and first output opened so far.
@@ -189,9 +193,14 @@ impl Host for DemoHost {
             }
             self.faults.lost = false;
             self.faults.open = true;
+            self.faults.monitor_failed = self.faults.deaf && outputs.len() > 1;
             self.faults.opened.push((mic.into(), outputs[0].clone()));
         }
         self.live = outputs.iter().any(|o| o != CABLE_PLAY);
+        #[cfg(test)]
+        {
+            self.live &= !self.faults.monitor_failed;
+        }
         if !self.live {
             self.latency = LATENCY_MS;
         }
@@ -204,6 +213,7 @@ impl Host for DemoHost {
         {
             self.faults.lost = false;
             self.faults.open = false;
+            self.faults.monitor_failed = false;
         }
     }
 
@@ -217,6 +227,11 @@ impl Host for DemoHost {
         false
     }
 
+    #[cfg(not(test))]
+    fn monitor_failed(&self) -> bool {
+        false
+    }
+
     #[cfg(test)]
     fn running(&self) -> bool {
         self.faults.open
@@ -225,6 +240,11 @@ impl Host for DemoHost {
     #[cfg(test)]
     fn failed(&self) -> bool {
         self.faults.lost
+    }
+
+    #[cfg(test)]
+    fn monitor_failed(&self) -> bool {
+        self.faults.monitor_failed
     }
 
     fn exclusive(&self) -> bool {
