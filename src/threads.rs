@@ -50,6 +50,8 @@ struct Crew {
     /// How long each next answer is given.
     within: Duration,
     stop: AtomicBool,
+    /// Threads nobody waits for any more, by thread: their crew may run on without them.
+    late: Vec<AtomicBool>,
     /// A device Goby needs went away after it had opened.
     failed: AtomicBool,
     state: Mutex<State>,
@@ -61,7 +63,8 @@ impl Crew {
         let stages = vec![Stage::Opening; devices.len()];
         let state = State { stages, error: None, spare_lost: false, answers: 0, deadline: Instant::now() + within };
         let (stop, failed) = (AtomicBool::new(false), AtomicBool::new(false));
-        Crew { devices, needed, within, stop, failed, state: Mutex::new(state), changed: Condvar::new() }
+        let late = needed.iter().map(|_| AtomicBool::new(false)).collect();
+        Crew { devices, needed, within, stop, late, failed, state: Mutex::new(state), changed: Condvar::new() }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -96,6 +99,9 @@ impl Crew {
         if state.stages.contains(&Stage::Opening) {
             if Instant::now() < state.deadline {
                 return None;
+            }
+            for (let_go, stage) in self.late.iter().zip(&state.stages) {
+                let_go.store(*stage == Stage::Opening, Relaxed);
             }
             give_up(&mut state.stages, Stage::Opening);
         }
@@ -142,7 +148,7 @@ impl Post {
     /// Time to end. Ask before the device starts and before anything shared is written: the
     /// answer to a device that took too long to open is that nobody needs it any more.
     pub fn stopping(&self) -> bool {
-        self.crew.stop.load(Relaxed)
+        self.crew.stop.load(Relaxed) || self.crew.late[self.thread].load(Relaxed)
     }
 
     /// The device is open and plays.
@@ -462,6 +468,23 @@ mod tests {
         // A start with working headphones forgets it.
         assert_eq!(open(&mut slot, vec![device("cable", MS), device("phones", MS)]), Ok(()));
         assert!(!slot.spare_lost() && !slot.failed());
+    }
+
+    #[test]
+    fn headphones_that_open_too_late_are_not_played_on() {
+        let (answered, played) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (done, heard) = (answered.clone(), played.clone());
+        let late = spare("phones", move |post| {
+            std::thread::sleep(400 * MS);
+            heard.store(!post.stopping(), Relaxed);
+            done.store(true, Relaxed);
+            Ok(())
+        });
+        let mut slot = slot(100 * MS);
+        assert_eq!(open(&mut slot, vec![device("cable", MS), late]), Ok(()));
+        eventually("the headphones answer", || answered.load(Relaxed));
+        assert!(!played.load(Relaxed), "played on after the window said it could not");
+        assert!(slot.running() && !slot.failed() && slot.spare_lost(), "the cable plays on");
     }
 
     #[test]
