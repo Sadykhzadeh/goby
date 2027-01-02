@@ -6,8 +6,8 @@
 //! resampler that nudges its rate to hold the ring at a fixed fill. That keeps latency
 //! flat over an hour of play.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE};
@@ -19,6 +19,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Threading::{AvSetMmThreadCharacteristicsW, CreateEventW, WaitForSingleObject};
 use windows::core::{HSTRING, Interface, PWSTR, Result as WinResult, w};
 
+use crate::board::{Board, Command};
 use crate::dsp::{Recipe, Voice};
 use crate::host::{Endpoint, SCOPE_LEN};
 use crate::lang::{tr, trf};
@@ -56,6 +57,9 @@ pub struct Shared {
     pub mic_exclusive: AtomicBool,
     /// Times the cable ran dry and had to wait (each one is an audible gap).
     pub underruns: AtomicU32,
+    /// Sounds asked for and not yet taken by the capture thread, which never waits for the lock.
+    board: Mutex<Vec<Command>>,
+    sound_volume: AtomicU32,
 }
 
 impl Default for Shared {
@@ -78,6 +82,8 @@ impl Default for Shared {
             mic_packet: AtomicU32::new(0),
             mic_exclusive: AtomicBool::new(false),
             underruns: AtomicU32::new(0),
+            board: Mutex::new(Vec::new()),
+            sound_volume: AtomicU32::new(1f32.to_bits()),
         }
     }
 }
@@ -96,6 +102,29 @@ impl Shared {
         self.voice.store(voice as u32, Relaxed);
         self.semitones.store(tone.to_bits(), Relaxed);
         self.gain.store(gain.to_bits(), Relaxed);
+    }
+
+    /// Hands a sound (or a stop) to the capture thread.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn sound(&self, command: Command) {
+        self.commands().push(command);
+    }
+
+    #[allow(dead_code)]
+    pub fn set_sound_volume(&self, volume: f32) {
+        self.sound_volume.store(volume.to_bits(), Relaxed);
+    }
+
+    fn commands(&self) -> std::sync::MutexGuard<'_, Vec<Command>> {
+        self.board.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Takes what was asked since the last block. Draining keeps the list's memory, and a
+    /// window busy adding to it is not waited for: the next block is 10 ms away.
+    fn feed(&self, board: &mut Board) {
+        if let Ok(mut asked) = self.board.try_lock() {
+            asked.drain(..).for_each(|c| board.apply(c));
+        }
     }
 
     /// Measured mic-to-cable latency in milliseconds; the mic period counts in full
@@ -370,6 +399,8 @@ impl Engine {
     /// Opening the devices can take seconds, so this returns at once and `started` says how
     /// it went.
     pub fn start(&mut self, input: &str, exclusive: bool, outputs: &[String]) {
+        // A sound asked for while nothing ran must not go off now.
+        self.shared.commands().clear();
         let mut producers = Vec::new();
         let mut tasks = Vec::new();
         for (i, id) in outputs.iter().enumerate() {
@@ -495,6 +526,7 @@ fn capture(id: &str, exclusive: bool, mut outs: Vec<Producer>, post: &Post, shar
         let mut recipe = (usize::MAX, Recipe::DRY);
         let mut mic = Mic::new(RATE);
         let mut blend = Blend::new(RATE);
+        let mut board = Board::new(RATE);
         let mut block = vec![0.0f32; MAX_BLOCK];
         let mut dry = vec![0.0f32; MAX_BLOCK];
         s.client.Start()?;
@@ -538,6 +570,9 @@ fn capture(id: &str, exclusive: bool, mut outs: Vec<Producer>, post: &Post, shar
                     tap(&shared.scope_in, start, chunk);
                     voice.process(chunk);
                     blend.process(chunk, &dry[..len], mix);
+                    // After the voice, so that sounds are heard as they are.
+                    shared.feed(&mut board);
+                    board.mix(chunk, f32::from_bits(shared.sound_volume.load(Relaxed)));
                     tap(&shared.scope_out, start, chunk);
                     shared.scope_pos.store((start + len) % SCOPE_LEN, Relaxed);
 
@@ -566,6 +601,18 @@ mod tests {
             std::hint::black_box(f32::MIN_POSITIVE) * std::hint::black_box(0.5)
         });
         assert_eq!(tiny.join().unwrap(), 0.0);
+    }
+
+    #[test]
+    fn a_sound_asked_for_reaches_the_mixer_once() {
+        let shared = Shared::default();
+        let mut board = Board::new(RATE);
+        shared.sound(Command::Play { id: 1, clip: vec![0.5f32; 2].into() });
+        shared.feed(&mut board);
+        shared.feed(&mut board);
+        let mut block = [0.0f32; 3];
+        board.mix(&mut block, 1.0);
+        assert_eq!(block, [0.5, 0.5, 0.0]);
     }
 
     #[test]

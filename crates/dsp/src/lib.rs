@@ -2,6 +2,7 @@
 //! rest of the program is built for size. Plain Rust, no dependencies; the website's wasm
 //! build includes these files directly.
 
+pub mod board;
 pub mod dsp;
 pub mod formant;
 pub mod fx;

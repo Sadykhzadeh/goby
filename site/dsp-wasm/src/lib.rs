@@ -18,6 +18,8 @@
 // The app's voice tests name the crate goby_dsp; this makes that name refer to this crate.
 extern crate self as goby_dsp;
 
+#[path = "../../../crates/dsp/src/board.rs"]
+mod board;
 #[path = "../../../crates/dsp/src/dsp.rs"]
 mod dsp;
 #[path = "../../../crates/dsp/src/formant.rs"]
@@ -28,6 +30,8 @@ mod fx;
 mod mic;
 #[path = "../../../crates/dsp/src/ring.rs"]
 mod ring;
+#[path = "../../../crates/dsp/src/sounds.rs"]
+mod sounds;
 #[path = "../../../crates/dsp/src/stream.rs"]
 mod stream;
 #[path = "../../../src/voices.rs"]

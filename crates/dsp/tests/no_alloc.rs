@@ -82,3 +82,22 @@ fn switching_voices_and_tones_does_not_allocate() {
         assert_eq!(made, 0, "{name} allocated {made} times while it was switched in");
     }
 }
+
+/// The soundboard runs on the same thread as the voices.
+#[test]
+fn the_soundboard_does_not_allocate() {
+    use goby_dsp::board::{Board, Command};
+    let clip: std::sync::Arc<[f32]> = vec![0.5f32; 3 * BLOCK].into();
+    let mut board = Board::new(SR);
+    let mut block = vec![0.0f32; BLOCK];
+    let before = allocations();
+    for id in 0..6 {
+        board.apply(Command::Play { id, clip: clip.clone() });
+    }
+    board.mix(&mut block, 1.0);
+    board.apply(Command::Stop);
+    for _ in 0..4 {
+        board.mix(&mut block, 1.0);
+    }
+    assert_eq!(allocations(), before);
+}
