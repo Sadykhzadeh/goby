@@ -7,4 +7,5 @@ pub mod formant;
 pub mod fx;
 pub mod mic;
 pub mod ring;
+pub mod sounds;
 pub mod stream;
