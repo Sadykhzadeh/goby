@@ -237,3 +237,4 @@ sound.quack = Кряк
 sound.whistle = Свист
 sound.applause = Аплодисменты
 sounds.unreadable = Не удалось прочитать {sound}: попробуйте wav или mp3
+sounds.help.web = Клик играет, правый клик назначает цифру. Ctrl+Alt+R — случайный

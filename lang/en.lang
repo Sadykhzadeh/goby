@@ -238,3 +238,4 @@ sound.quack = Quack
 sound.whistle = Whistle
 sound.applause = Applause
 sounds.unreadable = Could not read {sound}: try it as wav or mp3
+sounds.help.web = Click to play, right-click to give it a digit. Ctrl+Alt+R plays any

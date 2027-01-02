@@ -63,6 +63,8 @@ pub struct DemoHost {
 #[cfg(test)]
 #[derive(Default)]
 pub struct Faults {
+    /// There is no sounds folder, as on the website.
+    pub no_folder: bool,
     /// The files in the sounds folder.
     pub sounds: Vec<String>,
     /// Endpoints, by id, that are not plugged in.
@@ -326,7 +328,7 @@ impl Host for DemoHost {
 
     #[cfg(test)]
     fn own_sounds(&mut self) -> Option<Vec<String>> {
-        Some(self.faults.sounds.clone())
+        (!self.faults.no_folder).then(|| self.faults.sounds.clone())
     }
 
     fn add_sounds(&mut self) {}

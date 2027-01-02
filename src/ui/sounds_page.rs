@@ -232,6 +232,8 @@ impl<H: Host> App<H> {
                 let name = self.sounds.iter().find(|s| s.key == *key).map_or(key.as_str(), |s| &s.name);
                 (trf!("sounds.unreadable", &[("sound", name)]), th.accent())
             }
+            // Where there is no folder there is no picker to open in a game either.
+            None if !self.own_folder => (tr!("sounds.help.web").into(), th.text_secondary()),
             None => (tr!("sounds.help").into(), th.text_secondary()),
         };
         g.text(&help, Font::Caption, R::new(x + 2.0, y, w, 18.0), Align::Start, color);

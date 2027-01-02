@@ -1479,3 +1479,18 @@ fn a_file_that_cannot_be_read_is_named_until_another_sound_is_played() {
     app.down((tile.l + 5.0, tile.t + 5.0), false);
     assert!(!drawn(&mut app).iter().any(|t| t == said));
 }
+
+#[test]
+fn the_website_does_not_offer_a_picker_it_does_not_have() {
+    for (web, ctrl_alt_s) in [(false, true), (true, false)] {
+        let mut host = DemoHost::default();
+        host.faults.no_folder = web;
+        let mut app = App::new(host, demo::settings(), Theme::new(true, [0; 7]), 96.0);
+        app.resize(WIDTH, MIN_H);
+        app.draw(&Record::default());
+        open(&mut app, Page::Sounds);
+        let texts = drawn(&mut app);
+        assert_eq!(texts.iter().any(|t| t.contains("Ctrl+Alt+S")), ctrl_alt_s, "web={web}: {texts:?}");
+        assert_eq!(app.hits.iter().any(|(_, h)| *h == Hit::AddSounds), !web);
+    }
+}
