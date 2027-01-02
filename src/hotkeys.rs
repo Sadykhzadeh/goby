@@ -17,13 +17,19 @@ const KEYS: [(Action, VIRTUAL_KEY); 5] = [
     (Action::Random, VK_R),
 ];
 
-/// The id of the picker's digit 0; 1 to 9 follow it, then Esc.
-const DIGIT: usize = 16;
-const ESCAPE: usize = DIGIT + 10;
+/// The picker's keys are the digits 0 to 9 and then Esc. Each is taken with every mix of Ctrl,
+/// Shift and Alt, as a player walking or crouching holds them down: its ids start at `PICKER`,
+/// eight to a key, and the last three bits of one are the `MOD_*` flags held.
+const PICKER: usize = 16;
+const ESCAPE: usize = 10;
+const MIXES: usize = 8;
 
-fn picker_keys() -> impl Iterator<Item = (usize, u32)> {
-    let digits = (0..10).map(|d| (DIGIT + d, '0' as u32 + d as u32));
-    digits.chain([(ESCAPE, VK_ESCAPE.0 as u32)])
+/// (id, modifiers, virtual key) of everything the picker takes.
+fn picker_keys() -> impl Iterator<Item = (usize, u32, u32)> {
+    (0..=ESCAPE).flat_map(|k| {
+        let key = if k == ESCAPE { VK_ESCAPE.0 as u32 } else { '0' as u32 + k as u32 };
+        (0..MIXES).map(move |held| (PICKER + k * MIXES + held, held as u32, key))
+    })
 }
 
 fn modifiers() -> HOT_KEY_MODIFIERS {
@@ -48,17 +54,18 @@ pub fn unregister(hwnd: HWND) {
     }
 }
 
-/// The digits and Esc on their own, so that the game does not see them while the picker is up.
+/// The digits and Esc, so that the game does not see them while the picker is up. A mix another
+/// program holds is left to it.
 pub fn register_picker(hwnd: HWND) {
-    for (id, key) in picker_keys() {
+    for (id, held, key) in picker_keys() {
         unsafe {
-            let _ = RegisterHotKey(Some(hwnd), id as i32, MOD_NOREPEAT, key);
+            let _ = RegisterHotKey(Some(hwnd), id as i32, HOT_KEY_MODIFIERS(held) | MOD_NOREPEAT, key);
         }
     }
 }
 
 pub fn unregister_picker(hwnd: HWND) {
-    for (id, _) in picker_keys() {
+    for (id, ..) in picker_keys() {
         unsafe {
             let _ = UnregisterHotKey(Some(hwnd), id as i32);
         }
@@ -67,10 +74,12 @@ pub fn unregister_picker(hwnd: HWND) {
 
 /// The action of a `WM_HOTKEY` with this id.
 pub fn action(id: usize) -> Option<Action> {
-    match id {
-        ESCAPE => return Some(Action::Dismiss),
-        DIGIT..ESCAPE => return Some(Action::Digit((id - DIGIT) as u8)),
-        _ => {}
+    if let Some(at) = id.checked_sub(PICKER) {
+        return match at / MIXES {
+            ESCAPE => Some(Action::Dismiss),
+            k if k < ESCAPE => Some(Action::Digit(k as u8)),
+            _ => None,
+        };
     }
     KEYS.get(id.checked_sub(1)?).map(|(a, _)| *a)
 }
@@ -78,6 +87,7 @@ pub fn action(id: usize) -> Option<Action> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::MOD_SHIFT;
 
     #[test]
     fn every_registered_id_has_an_action() {
@@ -88,10 +98,23 @@ mod tests {
         assert_eq!(action(4), Some(Action::Picker));
         assert_eq!(action(5), Some(Action::Random));
         assert_eq!(action(6), None);
-        let picker: Vec<_> = picker_keys().map(|(id, key)| (action(id).unwrap(), key)).collect();
-        assert_eq!(picker[0], (Action::Digit(0), 0x30));
-        assert_eq!(picker[9], (Action::Digit(9), 0x39));
-        assert_eq!(picker[10], (Action::Dismiss, 0x1B));
-        assert!(picker_keys().all(|(id, _)| id > KEYS.len()), "ids of their own");
+        let picker: Vec<_> = picker_keys().collect();
+        assert_eq!(picker.len(), 11 * 8);
+        for (id, held, key) in &picker {
+            let want = match *key {
+                0x1B => Action::Dismiss,
+                digit => Action::Digit((digit - 0x30) as u8),
+            };
+            assert_eq!(action(*id), Some(want), "id {id}");
+            assert_eq!(*held as usize, (id - PICKER) % 8);
+            assert!(*id > KEYS.len(), "ids of their own");
+        }
+        // Each digit and Esc with nothing held, and with Ctrl, Shift and Alt in every mix.
+        let mixes = |key: u32| picker.iter().filter(|p| p.2 == key).map(|p| p.1).collect::<Vec<_>>();
+        for key in (0x30..=0x39).chain([0x1B]) {
+            assert_eq!(mixes(key), [0, 1, 2, 3, 4, 5, 6, 7], "{key:#x}");
+        }
+        assert_eq!(MOD_ALT.0 | MOD_CONTROL.0 | MOD_SHIFT.0, 7);
+        assert_eq!(action(PICKER + 11 * 8), None);
     }
 }

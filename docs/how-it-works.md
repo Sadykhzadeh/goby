@@ -78,7 +78,7 @@ microphone ──WASAPI (shared, 10 ms)────▶ gain + gate ─▶ voice 
   its DLLs are loaded only then, as the N editions of Windows come without them.
 - **Sound picker.** Ctrl+Alt+S shows a topmost window that never takes the focus and lets
   the mouse through. While it is up, and only then, 0 to 9 and Esc are registered with
-  `RegisterHotKey`; no hooks, no injection. It closes after a choice or four seconds.
+  `RegisterHotKey`, also with any mix of Ctrl, Shift and Alt held; no hooks, no injection. It closes after a choice or four seconds.
 - **Clock drift.** The microphone and the cable run on different clocks. Each output reads
   through a lock-free ring with a tiny resampler that nudges its rate (±0.5 % at most) to
   keep the ring at one microphone packet plus 2 ms, so latency stays flat for hours
