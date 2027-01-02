@@ -62,3 +62,10 @@ and the Programs page say most of this in words; the steps below follow the same
   microphone and allow microphone access, also for desktop apps. Goby goes on by itself.
 - "Audio error" followed by a message: the message is Windows' own; search it, or open an issue
   with the text and the version from Settings.
+
+## A character cannot be typed while Goby runs
+
+Windows treats **AltGr** on many keyboard layouts as Ctrl+Alt, so Goby's shortcuts take the
+AltGr characters on the same keys: AltGr+S and AltGr+R (ś on the Polish layout, ß and ® on
+US-International), and AltGr+G. To type them, switch the shortcuts off under
+Settings > General > **Hotkeys**. That turns all of them off.
