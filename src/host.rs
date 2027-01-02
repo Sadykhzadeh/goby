@@ -66,6 +66,13 @@ pub enum Hotkey {
     Toggle,
     Next,
     Previous,
+    /// Open or close the in-game sound picker.
+    Picker,
+    /// Play any sound.
+    Random,
+    /// A digit pressed while the picker is open, and Esc there.
+    Digit(u8),
+    Dismiss,
 }
 
 /// The keys the window answers to.
@@ -135,6 +142,9 @@ pub trait Host {
     /// name of a file in the folder.
     fn play(&mut self, key: &str);
     fn stop_sounds(&mut self);
+    /// Shows the in-game picker with these lines and takes the digits and Esc while it is up;
+    /// None takes it away and gives the keys back.
+    fn picker(&mut self, lines: Option<&[String]>);
     /// How loud the sounds are, 0 to 2.
     fn sound_volume(&self, volume: f32);
 

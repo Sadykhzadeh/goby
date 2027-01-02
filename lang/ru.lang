@@ -93,7 +93,7 @@ settings.tray.desc = Голос работает и после закрытия
 settings.autostart.title = Запускать вместе с Windows
 settings.autostart.desc = Сразу в трей, без окна
 settings.hotkeys.title = Горячие клавиши
-settings.hotkeys.desc = Ctrl+Alt+G эффект, PgUp/PgDn голос
+settings.hotkeys.desc = Ctrl+Alt+G эффект, PgUp/PgDn голос, S и R — звуки
 settings.hotkeys.taken = Некоторые клавиши заняты
 settings.updates.title = Проверять обновления
 settings.updates.desc = Раз в день, только релизы с подписью автора
@@ -214,12 +214,13 @@ voice.talkbox = Токбокс
 
 # The soundboard. Kept last: every key above a line makes the build look further for it.
 page.sounds = Звуки
-sounds.help = Клик играет, правый клик назначает цифру
+sounds.help = Клик играет, правый клик назначает цифру. В игре: Ctrl+Alt+S — выбор, Ctrl+Alt+R — случайный
 sounds.volume = Громкость звуков
 sounds.stop = Остановить все звуки
 sounds.stop.desc = Заглушить всё, что играет
 sounds.add = Добавить звуки
 sounds.add.desc = Откроет папку для wav, mp3, m4a и flac; играют первые 15 с
+sounds.random = Случайный
 sounds.digit = Клавиша {digit}
 sounds.digit.held = Клавиша {digit}: {sound}
 sounds.digit.none = Без клавиши

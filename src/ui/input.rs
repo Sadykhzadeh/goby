@@ -1,6 +1,7 @@
 //! Pointer, keys, hotkeys and the menus a click opens. Both windows feed their events in
 //! here, in DIPs.
 
+use super::sounds_page::PickerEvent;
 use super::*;
 
 impl<H: Host> App<H> {
@@ -294,6 +295,10 @@ impl<H: Host> App<H> {
     }
 
     pub fn use_hotkeys(&mut self) {
+        // Its keys are hotkeys too.
+        if !self.settings.hotkeys && self.picker.is_open() {
+            self.picker_event(PickerEvent::Dismiss);
+        }
         self.hotkeys_ok = self.host.hotkeys(self.settings.hotkeys);
     }
 
@@ -647,6 +652,10 @@ impl<H: Host> App<H> {
             }
             Hotkey::Next => 1,
             Hotkey::Previous => -1,
+            Hotkey::Picker => return self.picker_event(PickerEvent::Toggle),
+            Hotkey::Digit(d) => return self.picker_event(PickerEvent::Digit(d)),
+            Hotkey::Dismiss => return self.picker_event(PickerEvent::Dismiss),
+            Hotkey::Random => return self.play_any(),
         };
         // Favourites when there are any, otherwise every voice but Off, which the toggle covers.
         let mut list = self.favorites();

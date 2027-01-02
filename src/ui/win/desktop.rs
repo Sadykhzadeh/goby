@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, SW_HIDE, SW_SHOWNORMAL};
 use windows::core::{HSTRING, PCWSTR, w};
 
+use super::overlay;
 use super::updates::{self, Inbox};
 use crate::board::Command;
 use crate::engine::{self, Engine, Shared};
@@ -43,6 +44,8 @@ pub struct Desktop {
     /// Update checks in a row that no host answered.
     pub unanswered: u32,
     sounds: Arc<Clips>,
+    /// The in-game picker while it is up.
+    overlay: Option<HWND>,
 }
 
 impl Desktop {
@@ -65,6 +68,7 @@ impl Desktop {
             inbox: updates::inbox(),
             unanswered: 0,
             sounds: Arc::default(),
+            overlay: None,
         }
     }
 
@@ -244,6 +248,19 @@ impl Host for Desktop {
 
     fn stop_sounds(&mut self) {
         self.shared.sound(Command::Stop);
+    }
+
+    fn picker(&mut self, lines: Option<&[String]>) {
+        hotkeys::unregister_picker(self.hwnd);
+        if let Some(window) = self.overlay.take() {
+            unsafe {
+                let _ = DestroyWindow(window);
+            }
+        }
+        if let Some(lines) = lines {
+            self.overlay = overlay::show(lines);
+            hotkeys::register_picker(self.hwnd);
+        }
     }
 
     fn sound_volume(&self, volume: f32) {

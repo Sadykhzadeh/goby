@@ -1406,3 +1406,50 @@ fn a_file_put_in_the_folder_shows_up_and_plays_by_its_name() {
     app.down((tile.l + 5.0, tile.t + 5.0), false);
     assert_eq!(app.host.played, ["Air raid.mp3"]);
 }
+
+#[test]
+fn the_picker_opens_on_its_key_and_closes_on_a_digit_esc_the_key_again_or_time() {
+    use sounds_page::{Picker, PickerEvent as E, PickerStep as S};
+    let at = Duration::from_secs;
+    let mut p = Picker::default();
+    for (event, now, step) in [
+        (E::Digit(1), 0, S::Nothing),
+        (E::Dismiss, 0, S::Nothing),
+        (E::Toggle, 10, S::Open),
+        (E::Tick, 13, S::Nothing),
+        (E::Digit(3), 13, S::Choose(3)),
+        (E::Digit(3), 13, S::Nothing),
+        (E::Toggle, 20, S::Open),
+        (E::Toggle, 21, S::Close),
+        (E::Toggle, 30, S::Open),
+        (E::Dismiss, 31, S::Close),
+        (E::Toggle, 40, S::Open),
+        (E::Tick, 44, S::Close),
+        (E::Tick, 45, S::Nothing),
+    ] {
+        assert_eq!(p.on(event, at(now)), step, "{event:?} at {now}");
+    }
+}
+
+#[test]
+fn a_digit_in_the_game_plays_its_sound_and_closes_the_picker() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.hotkey(Hotkey::Picker);
+    let lines = app.host.picker.clone().expect("open");
+    assert!(lines.first().unwrap().starts_with("1   ") && lines.last().unwrap() == "0   Random", "{lines:?}");
+    app.hotkey(Hotkey::Digit(2));
+    assert!(app.host.picker.is_none());
+    assert_eq!(app.host.played, [crate::sounds::key(1)]);
+    // 0 and Ctrl+Alt+R play some sound.
+    app.hotkey(Hotkey::Picker);
+    app.hotkey(Hotkey::Digit(0));
+    app.hotkey(Hotkey::Random);
+    assert_eq!(app.host.played.len(), 3);
+    // Left alone, and with the hotkeys switched off, it goes away.
+    app.hotkey(Hotkey::Picker);
+    wait(&mut app, 5);
+    assert!(app.host.picker.is_none());
+    app.hotkey(Hotkey::Picker);
+    app.flip(Switch::Hotkeys);
+    assert!(app.host.picker.is_none());
+}

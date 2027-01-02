@@ -6,6 +6,59 @@ use super::*;
 const DIGITS: usize = 9;
 const SOUND_H: f32 = 56.0;
 
+/// How long the in-game picker waits for a key.
+const PICKER_OPEN_FOR: Duration = Duration::from_secs(4);
+
+/// Whether the in-game picker is open, and until when.
+#[derive(Default)]
+pub(super) struct Picker {
+    until: Option<Duration>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PickerEvent {
+    /// Its own shortcut.
+    Toggle,
+    Digit(u8),
+    Dismiss,
+    /// Time has passed.
+    Tick,
+}
+
+/// What an event asks of the window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PickerStep {
+    Nothing,
+    Open,
+    Close,
+    /// Close, and play what is on this digit; 0 for any sound.
+    Choose(u8),
+}
+
+impl Picker {
+    pub fn is_open(&self) -> bool {
+        self.until.is_some()
+    }
+
+    pub fn on(&mut self, event: PickerEvent, now: Duration) -> PickerStep {
+        let Some(until) = self.until else {
+            if event != PickerEvent::Toggle {
+                return PickerStep::Nothing;
+            }
+            self.until = Some(now + PICKER_OPEN_FOR);
+            return PickerStep::Open;
+        };
+        let step = match event {
+            PickerEvent::Toggle | PickerEvent::Dismiss => PickerStep::Close,
+            PickerEvent::Digit(d) => PickerStep::Choose(d),
+            PickerEvent::Tick if now >= until => PickerStep::Close,
+            PickerEvent::Tick => return PickerStep::Nothing,
+        };
+        self.until = None;
+        step
+    }
+}
+
 /// A sound to play: how settings.ini and the host know it, and what its tile says.
 pub(super) struct Sound {
     pub key: String,
@@ -75,6 +128,56 @@ impl<H: Host> App<H> {
     pub(super) fn play_sound(&mut self, i: usize) {
         if let Some(sound) = self.sounds.get(i) {
             self.host.play(&sound.key);
+        }
+    }
+
+    pub(super) fn picker_event(&mut self, event: PickerEvent) {
+        match self.picker.on(event, self.host.now()) {
+            PickerStep::Nothing => {}
+            PickerStep::Open => {
+                // The folder may have changed since the page was last looked at.
+                self.list_sounds();
+                let lines = self.picker_lines();
+                self.host.picker(Some(&lines));
+            }
+            PickerStep::Close => self.host.picker(None),
+            PickerStep::Choose(digit) => {
+                self.host.picker(None);
+                match usize::from(digit).checked_sub(1) {
+                    None => self.play_any(),
+                    Some(at) => {
+                        let slot = self.slots().swap_remove(at);
+                        if let Some(i) = self.sounds.iter().position(|s| s.key == slot) {
+                            self.play_sound(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The digits that have a sound, and 0 for any.
+    fn picker_lines(&self) -> Vec<String> {
+        let mut lines: Vec<String> = (1..)
+            .zip(self.slots())
+            .filter_map(|(digit, key)| {
+                self.sounds.iter().find(|s| s.key == key).map(|s| format!("{digit}   {}", s.name))
+            })
+            .collect();
+        lines.push(format!("0   {}", tr!("sounds.random")));
+        lines
+    }
+
+    /// Plays any of the sounds.
+    pub(super) fn play_any(&mut self) {
+        // Xorshift, stirred with the clock: nothing here needs better than that.
+        let mut x = self.random ^ self.host.now().as_nanos() as u64 | 1;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.random = x;
+        if let Some(i) = x.checked_rem(self.sounds.len() as u64) {
+            self.play_sound(i as usize);
         }
     }
 

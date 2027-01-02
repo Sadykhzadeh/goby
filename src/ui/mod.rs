@@ -372,6 +372,8 @@ pub struct App<H: Host> {
     slotting: String,
     /// There is a folder for the user's own sounds.
     own_folder: bool,
+    picker: sounds_page::Picker,
+    random: u64,
     raw: Box<[f32; SCOPE_LEN]>,
     voiced: Box<[f32; SCOPE_LEN]>,
     /// Something changed since the last frame was drawn.
@@ -482,6 +484,8 @@ impl<H: Host> App<H> {
             sounds: Vec::new(),
             slotting: String::new(),
             own_folder: false,
+            picker: Default::default(),
+            random: 0x9e37_79b9_7f4a_7c15,
             raw: Box::new([0.0; SCOPE_LEN]),
             voiced: Box::new([0.0; SCOPE_LEN]),
             dirty: true,
@@ -908,6 +912,7 @@ impl<H: Host> App<H> {
             self.refresh_devices();
             self.restart();
         }
+        self.picker_event(sounds_page::PickerEvent::Tick);
         if std::mem::take(&mut self.scrolled) && self.pointed {
             self.hover_now();
         }

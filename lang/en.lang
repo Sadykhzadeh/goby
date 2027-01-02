@@ -94,7 +94,7 @@ settings.tray.desc = The voice stays on when closed
 settings.autostart.title = Start with Windows
 settings.autostart.desc = Straight to the tray, no window
 settings.hotkeys.title = Hotkeys
-settings.hotkeys.desc = Ctrl+Alt+G effect, PgUp/PgDn voice
+settings.hotkeys.desc = Ctrl+Alt+G effect, PgUp/PgDn voice, S and R sounds
 settings.hotkeys.taken = Some keys are taken elsewhere
 settings.updates.title = Check for updates
 settings.updates.desc = Once a day, only releases the author signed
@@ -215,12 +215,13 @@ voice.talkbox = Talkbox
 
 # The soundboard. Kept last: every key above a line makes the build look further for it.
 page.sounds = Sounds
-sounds.help = Click to play, right-click to give it a digit
+sounds.help = Click to play, right-click to give it a digit. In a game: Ctrl+Alt+S picks, Ctrl+Alt+R plays any
 sounds.volume = Sound volume
 sounds.stop = Stop all sounds
 sounds.stop.desc = Silences whatever is playing
 sounds.add = Add sounds
 sounds.add.desc = Opens the folder for your wav, mp3, m4a or flac files; 15 s of each play
+sounds.random = Random
 sounds.digit = Key {digit}
 sounds.digit.held = Key {digit}: {sound}
 sounds.digit.none = No key

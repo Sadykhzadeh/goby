@@ -30,6 +30,7 @@ use crate::{hotkeys, icon, install, tray, update};
 
 mod background;
 mod desktop;
+mod overlay;
 mod placement;
 mod updates;
 
@@ -578,6 +579,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             WM_DESTROY => {
                 tray::remove(hwnd);
+                app.host.picker(None);
                 hotkeys::unregister(hwnd);
                 app.remember_window();
                 app.settings.save();
