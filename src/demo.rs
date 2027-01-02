@@ -58,6 +58,8 @@ pub struct DemoHost {
 #[cfg(test)]
 #[derive(Default)]
 pub struct Faults {
+    /// The files in the sounds folder.
+    pub sounds: Vec<String>,
     /// Endpoints, by id, that are not plugged in.
     pub away: Vec<&'static str>,
     /// Windows' default output, by id, where it is not the headphones.
@@ -308,6 +310,18 @@ impl Host for DemoHost {
         (*raw, *voiced) = tone_through(p);
         true
     }
+
+    #[cfg(not(test))]
+    fn own_sounds(&mut self) -> Option<Vec<String>> {
+        None
+    }
+
+    #[cfg(test)]
+    fn own_sounds(&mut self) -> Option<Vec<String>> {
+        Some(self.faults.sounds.clone())
+    }
+
+    fn add_sounds(&mut self) {}
 
     fn play(&mut self, key: &str) {
         self.played.push(key.into());

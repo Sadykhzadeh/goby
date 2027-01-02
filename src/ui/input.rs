@@ -235,6 +235,7 @@ impl<H: Host> App<H> {
             Hit::Downloads => self.host.open(Link::Downloads),
             Hit::Sound(i) => self.play_sound(i),
             Hit::StopSounds => self.host.stop_sounds(),
+            Hit::AddSounds => self.host.add_sounds(),
             Hit::CableSite => {
                 self.cable_opened = true;
                 self.host.open(Link::Cable);

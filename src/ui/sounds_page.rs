@@ -25,10 +25,18 @@ fn title(key: &str) -> String {
 impl<H: Host> App<H> {
     /// Lists the sounds there are to play.
     pub(super) fn list_sounds(&mut self) {
-        self.sounds = (0..crate::sounds::COUNT)
+        let mut sounds: Vec<Sound> = (0..crate::sounds::COUNT)
             .map(|i| Sound { key: crate::sounds::key(i).into(), name: title(crate::sounds::key(i)) })
             .collect();
-        self.dirty = true;
+        let own = self.host.own_sounds();
+        self.own_folder = own.is_some();
+        // A file is known by its whole name, which no built-in's id can be, and shown without its ending.
+        sounds.extend(own.unwrap_or_default().into_iter().map(|key| {
+            let name = key.rsplit_once('.').map_or(key.as_str(), |(name, _)| name).to_string();
+            Sound { key, name }
+        }));
+        self.dirty |= !sounds.iter().map(|s| &s.key).eq(self.sounds.iter().map(|s| &s.key));
+        self.sounds = sounds;
     }
 
     /// What each digit plays, as keys, empty for a digit with nothing on it. With nothing
@@ -110,6 +118,10 @@ impl<H: Host> App<H> {
         self.slider_card(g, &mut y, Knob::Sound, glyph::VOLUME, tr!("sounds.volume"));
         let (stop, stop_desc) = (tr!("sounds.stop"), tr!("sounds.stop.desc"));
         self.row_card(g, &mut y, Hit::StopSounds, glyph::REMOVE, stop, stop_desc);
+        if self.own_folder {
+            let (add, add_desc) = (tr!("sounds.add"), tr!("sounds.add.desc"));
+            self.row_card(g, &mut y, Hit::AddSounds, glyph::ADD, add, add_desc);
+        }
         y += 16.0;
 
         let cols = (((w + TILE_GAP) / (TILE_MIN_W + TILE_GAP)) as usize).max(1);

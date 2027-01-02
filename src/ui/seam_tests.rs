@@ -1391,3 +1391,18 @@ fn a_sound_can_be_played_and_given_a_digit_from_the_keyboard() {
     assert_eq!(app.host.played, [crate::sounds::key(0)]);
     assert!(matches!(app.key(Key::Star), KeyAction::Menu(_)));
 }
+
+#[test]
+fn a_file_put_in_the_folder_shows_up_and_plays_by_its_name() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.shown = true;
+    open(&mut app, Page::Sounds);
+    let add = hit(&app, Hit::AddSounds);
+    app.down((add.l + 5.0, add.t + 5.0), false);
+    app.host.faults.sounds = vec!["Air raid.mp3".into()];
+    wait(&mut app, 3);
+    assert!(drawn(&mut app).iter().any(|t| t == "Air raid"), "shown without its ending");
+    let tile = hit(&app, Hit::Sound(crate::sounds::COUNT));
+    app.down((tile.l + 5.0, tile.t + 5.0), false);
+    assert_eq!(app.host.played, ["Air raid.mp3"]);
+}

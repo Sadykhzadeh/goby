@@ -31,6 +31,8 @@ features = [
     "Win32_System_IO",
     "Win32_System_Environment",
     "Win32_Media_Audio",
+    # Own soundboard files, decoded through Media Foundation (loaded only when one is played).
+    "Win32_Media_MediaFoundation",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Threading",

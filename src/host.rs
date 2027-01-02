@@ -127,7 +127,12 @@ pub trait Host {
     /// changed since the last call.
     fn scope(&mut self, raw: &mut [f32; SCOPE_LEN], voiced: &mut [f32; SCOPE_LEN]) -> bool;
 
-    /// Plays the sound `key` names over the voice, from its start.
+    /// The files in the user's sounds folder, by name; None where there is no such folder.
+    fn own_sounds(&mut self) -> Option<Vec<String>>;
+    /// Shows that folder, to put sounds into.
+    fn add_sounds(&mut self);
+    /// Plays the sound `key` names over the voice, from its start: a built-in's id, or the
+    /// name of a file in the folder.
     fn play(&mut self, key: &str);
     fn stop_sounds(&mut self);
     /// How loud the sounds are, 0 to 2.

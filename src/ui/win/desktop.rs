@@ -2,7 +2,7 @@
 //! routing, the shell, the registry and updates.
 
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
@@ -17,7 +17,7 @@ use crate::engine::{self, Engine, Shared};
 use crate::gfx::Gfx;
 use crate::host::{AppState, Endpoint, Host, Link, MicApp, Pinned, SCOPE_LEN};
 use crate::settings::Settings;
-use crate::{apps, hotkeys, install, policy, sounds};
+use crate::{apps, decode, files, hotkeys, install, policy, sounds};
 
 pub struct Desktop {
     pub hwnd: HWND,
@@ -42,9 +42,7 @@ pub struct Desktop {
     pub inbox: Arc<Mutex<Inbox>>,
     /// Update checks in a row that no host answered.
     pub unanswered: u32,
-    /// Every sound played so far, ready to play again. The audio thread gets a handle and
-    /// this one stays, so that thread never frees a clip.
-    sounds: Vec<(String, Arc<[f32]>)>,
+    sounds: Arc<Clips>,
 }
 
 impl Desktop {
@@ -66,7 +64,7 @@ impl Desktop {
             manifest: None,
             inbox: updates::inbox(),
             unanswered: 0,
-            sounds: Vec::new(),
+            sounds: Arc::default(),
         }
     }
 
@@ -75,6 +73,35 @@ impl Desktop {
             ShellExecuteW(Some(self.hwnd), w!("open"), target, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
         }
     }
+}
+
+/// Every sound played so far, ready to play again. The audio thread gets a handle and the one
+/// here stays, so that thread never frees a clip.
+#[derive(Default)]
+struct Clips(Mutex<ClipList>);
+
+#[derive(Default)]
+struct ClipList(Vec<(String, u64, Arc<[f32]>)>);
+
+impl ClipList {
+    fn get(&self, key: &str, size: u64) -> Option<Arc<[f32]>> {
+        self.0.iter().find(|(k, s, _)| k == key && *s == size).map(|(.., clip)| clip.clone())
+    }
+
+    fn keep(&mut self, key: &str, size: u64, clip: Arc<[f32]>) -> Arc<[f32]> {
+        // What an older file of this name left goes once the mixer is done with it.
+        self.0.retain(|(k, _, old)| k != key || Arc::strong_count(old) > 1);
+        self.0.push((key.into(), size, clip.clone()));
+        clip
+    }
+}
+
+fn lock(clips: &Clips) -> MutexGuard<'_, ClipList> {
+    clips.0.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn sounds_dir() -> Option<String> {
+    Settings::dir().map(|dir| format!("{dir}\\sounds"))
 }
 
 /// What the mixer tells sounds apart by (FNV-1a).
@@ -172,21 +199,47 @@ impl Host for Desktop {
         true
     }
 
+    fn own_sounds(&mut self) -> Option<Vec<String>> {
+        let mut names = files::list(&sounds_dir()?);
+        names.retain(|name| decode::is_sound(name));
+        names.sort_by_cached_key(|name| name.to_ascii_lowercase());
+        Some(names)
+    }
+
+    fn add_sounds(&mut self) {
+        let Some(dir) = sounds_dir() else { return };
+        let _ = files::create_dirs(&dir);
+        self.shell_open(PCWSTR(HSTRING::from(dir).as_ptr()));
+    }
+
     fn play(&mut self, key: &str) {
         // Nobody would hear it, and it must not go off when the voice comes back.
         if !self.engine.running() {
             return;
         }
-        let clip = match self.sounds.iter().find(|(k, _)| k == key) {
-            Some((_, clip)) => clip.clone(),
-            None => {
-                let Some(i) = (0..sounds::COUNT).find(|&i| sounds::key(i) == key) else { return };
-                let clip: Arc<[f32]> = sounds::render(i, engine::RATE).into();
-                self.sounds.push((key.into(), clip.clone()));
-                clip
+        let shared = self.shared.clone();
+        if let Some(i) = (0..sounds::COUNT).find(|&i| sounds::key(i) == key) {
+            let clip = lock(&self.sounds)
+                .get(key, 0)
+                .unwrap_or_else(|| lock(&self.sounds).keep(key, 0, sounds::render(i, engine::RATE).into()));
+            shared.sound(Command::Play { id: id(key), clip });
+            return;
+        }
+        let Some(path) = sounds_dir().map(|dir| format!("{dir}\\{key}")) else { return };
+        // The size tells a file that was replaced under the same name.
+        let Some(size) = files::size(&path) else { return };
+        if let Some(clip) = lock(&self.sounds).get(key, size) {
+            shared.sound(Command::Play { id: id(key), clip });
+            return;
+        }
+        // Reading a file takes long enough to hold up the window.
+        let (cache, key) = (self.sounds.clone(), key.to_string());
+        crate::spawn(Box::new(move || {
+            if let Some(samples) = decode::decode(&path, engine::RATE) {
+                let clip = lock(&cache).keep(&key, size, samples.into());
+                shared.sound(Command::Play { id: id(&key), clip });
             }
-        };
-        self.shared.sound(Command::Play { id: id(key), clip });
+        }));
     }
 
     fn stop_sounds(&mut self) {

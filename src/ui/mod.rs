@@ -154,6 +154,7 @@ enum Hit {
     /// A sound's tile (index into `App::sounds`), and the row that silences them all.
     Sound(usize),
     StopSounds,
+    AddSounds,
     /// The voice gallery as one keyboard stop; its arrows move within it. Never pointed at.
     Gallery,
 }
@@ -369,6 +370,8 @@ pub struct App<H: Host> {
     sounds: Vec<sounds_page::Sound>,
     /// The sound whose digit menu is open.
     slotting: String,
+    /// There is a folder for the user's own sounds.
+    own_folder: bool,
     raw: Box<[f32; SCOPE_LEN]>,
     voiced: Box<[f32; SCOPE_LEN]>,
     /// Something changed since the last frame was drawn.
@@ -478,6 +481,7 @@ impl<H: Host> App<H> {
             glyphs: voices::Glyphs::new(48),
             sounds: Vec::new(),
             slotting: String::new(),
+            own_folder: false,
             raw: Box::new([0.0; SCOPE_LEN]),
             voiced: Box::new([0.0; SCOPE_LEN]),
             dirty: true,
@@ -890,6 +894,10 @@ impl<H: Host> App<H> {
             self.sync_apps();
             self.rejoin_chosen_devices();
             self.follow_default_output();
+            // Files are added in Explorer while the page is up.
+            if self.shown && self.page == Page::Sounds {
+                self.list_sounds();
+            }
         }
         if self.recheck_at.is_some_and(|t| now >= t) {
             self.recheck_at = None;

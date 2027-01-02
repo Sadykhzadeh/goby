@@ -85,6 +85,26 @@ pub fn copy(from: &str, to: &str) -> io::Result<()> {
     unsafe { CopyFileW(&HSTRING::from(from), &HSTRING::from(to), false) }.map_err(os_error)
 }
 
+/// The names of the files in a folder, folders left out, in no particular order.
+pub fn list(dir: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    unsafe {
+        let mut found = WIN32_FIND_DATAW::default();
+        let Ok(find) = FindFirstFileW(&HSTRING::from(format!("{dir}\\*")), &mut found) else { return names };
+        loop {
+            if found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 == 0 {
+                let len = found.cFileName.iter().position(|c| *c == 0).unwrap_or(found.cFileName.len());
+                names.push(String::from_utf16_lossy(&found.cFileName[..len]));
+            }
+            if FindNextFileW(find, &mut found).is_err() {
+                break;
+            }
+        }
+        let _ = FindClose(find);
+    }
+    names
+}
+
 /// Deletes a folder and everything in it. A link inside is removed, never followed.
 pub fn remove_dir_all(path: &str) {
     unsafe {
@@ -206,6 +226,7 @@ mod tests {
         rename(&one, &two).unwrap();
         assert!(!exists(&one));
         assert_eq!(read(&two).as_deref(), Some(&b"first"[..]));
+        assert_eq!(list(&format!("{root}\\a")), ["two.txt"], "files, not folders");
         copy(&two, &one).unwrap();
         assert_eq!(read(&one).as_deref(), Some(&b"first"[..]));
         assert!(create_dirs(&format!("{one}\\below")).is_err(), "a file is in the way");
