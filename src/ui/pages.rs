@@ -22,6 +22,7 @@ impl<H: Host> App<H> {
                 self.draw_tabs(g);
                 self.draw_gallery(g)
             }
+            Page::Sounds => self.draw_sounds(g),
             Page::Programs => self.draw_programs(g),
             Page::Settings => self.draw_settings(g),
         }
@@ -35,9 +36,10 @@ impl<H: Host> App<H> {
         self.scrolled |= before.0 == now.0 && before != now;
     }
 
-    pub(super) fn rail(&self) -> [(Page, R, u16, &'static str); 3] {
+    pub(super) fn rail(&self) -> [(Page, R, u16, &'static str); 4] {
         [
             (Page::Voices, self.lay.nav_voices, glyph::VOICES, tr!("page.voices")),
+            (Page::Sounds, self.lay.nav_sounds, glyph::SOUNDS, tr!("page.sounds")),
             (Page::Programs, self.lay.nav_programs, glyph::APPS, tr!("page.programs")),
             (Page::Settings, self.lay.nav_settings, glyph::SETTINGS, tr!("page.settings")),
         ]

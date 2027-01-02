@@ -1,0 +1,147 @@
+//! The soundboard: its page, and which nine sounds the digits stand for.
+
+use super::*;
+
+/// The digits that play a sound, 1 to 9.
+const DIGITS: usize = 9;
+const SOUND_H: f32 = 56.0;
+
+/// A sound to play: how settings.ini and the host know it, and what its tile says.
+pub(super) struct Sound {
+    pub key: String,
+    pub name: String,
+}
+
+/// A built-in sound's id in words: "sad_trombone" is "Sad trombone".
+fn title(key: &str) -> String {
+    let mut name = key.replace('_', " ");
+    // ASCII only, as for program names.
+    if let Some(first) = name.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    name
+}
+
+impl<H: Host> App<H> {
+    /// Lists the sounds there are to play.
+    pub(super) fn list_sounds(&mut self) {
+        self.sounds = (0..crate::sounds::COUNT)
+            .map(|i| Sound { key: crate::sounds::key(i).into(), name: title(crate::sounds::key(i)) })
+            .collect();
+        self.dirty = true;
+    }
+
+    /// What each digit plays, as keys, empty for a digit with nothing on it. With nothing
+    /// chosen yet these are the first nine sounds.
+    pub(super) fn slots(&self) -> Vec<String> {
+        let chosen = &self.settings.sound_slots;
+        let mut slots: Vec<String> = match chosen.is_empty() {
+            true => self.sounds.iter().take(DIGITS).map(|s| s.key.clone()).collect(),
+            false => chosen.clone(),
+        };
+        slots.resize(DIGITS, String::new());
+        slots
+    }
+
+    /// The digit that plays `key`.
+    pub(super) fn digit_of(&self, key: &str) -> Option<usize> {
+        self.slots().iter().position(|k| k == key).map(|at| at + 1)
+    }
+
+    /// Puts `key` on `digit`, or on none for 0. A sound has one digit and a digit one sound.
+    fn assign(&mut self, key: &str, digit: usize) {
+        let mut slots = self.slots();
+        slots.iter_mut().filter(|k| *k == key).for_each(String::clear);
+        if let Some(slot) = digit.checked_sub(1).and_then(|at| slots.get_mut(at)) {
+            *slot = key.into();
+        }
+        // Back to what nobody chose: nothing to keep.
+        self.settings.sound_slots.clear();
+        if slots != self.slots() {
+            self.settings.sound_slots = slots;
+        }
+        self.save();
+        self.dirty = true;
+    }
+
+    pub(super) fn play_sound(&mut self, i: usize) {
+        if let Some(sound) = self.sounds.get(i) {
+            self.host.play(&sound.key);
+        }
+    }
+
+    /// The menu of a sound's tile: which digit plays it.
+    pub(super) fn digit_popup(&mut self, i: usize) -> Option<Popup> {
+        let at = self.under(Hit::Sound(i))?;
+        let key = self.sounds.get(i)?.key.clone();
+        let slots = self.slots();
+        let mut labels: Vec<String> = (1..=DIGITS)
+            .map(|d| match self.sounds.iter().find(|s| s.key == slots[d - 1]) {
+                Some(held) => trf!("sounds.digit.held", &[("digit", &d.to_string()), ("sound", &held.name)]),
+                None => trf!("sounds.digit", &[("digit", &d.to_string())]),
+            })
+            .collect();
+        labels.push(tr!("sounds.digit.none").into());
+        let checked = Some(self.digit_of(&key).map_or(DIGITS, |d| d - 1));
+        let keys = (1..=DIGITS).chain([0]).map(|d| d.to_string()).collect();
+        self.slotting = key;
+        Some(Popup { pick: Some(Pick::Slot), labels, keys, checked, browse: None, at })
+    }
+
+    /// The answer of `digit_popup`.
+    pub(super) fn digit_chosen(&mut self, digit: &str) {
+        let key = std::mem::take(&mut self.slotting);
+        if let Some(digit) = crate::settings::whole(digit) {
+            self.assign(&key, digit as usize);
+        }
+    }
+
+    pub(super) fn draw_sounds(&mut self, g: &dyn Canvas) {
+        let th = self.theme;
+        g.text(tr!("page.sounds"), Font::Title, self.lay.title, Align::Start, th.text());
+        let scroll = self.settings_scroll.value.min(self.settings_max);
+        let (x, w) = (self.lay.pane.l, self.lay.pane.w() - GUTTER);
+        let mut y = self.lay.pane.t - scroll;
+        g.clip(self.lay.pane);
+
+        let help = tr!("sounds.help");
+        g.text(help, Font::Caption, R::new(x + 2.0, y, w, 18.0), Align::Start, th.text_secondary());
+        y += 30.0;
+        self.slider_card(g, &mut y, Knob::Sound, glyph::VOLUME, tr!("sounds.volume"));
+        let (stop, stop_desc) = (tr!("sounds.stop"), tr!("sounds.stop.desc"));
+        self.row_card(g, &mut y, Hit::StopSounds, glyph::REMOVE, stop, stop_desc);
+        y += 16.0;
+
+        let cols = (((w + TILE_GAP) / (TILE_MIN_W + TILE_GAP)) as usize).max(1);
+        let tile_w = (w - TILE_GAP * (cols - 1) as f32) / cols as f32;
+        let slots = self.slots();
+        for (i, sound) in self.sounds.iter().enumerate() {
+            let (row, col) = (i / cols, i % cols);
+            let (l, t) = (x + col as f32 * (tile_w + TILE_GAP), y + row as f32 * (SOUND_H + TILE_GAP));
+            let r = R::new(l, t, tile_w, SOUND_H);
+            let hit = Hit::Sound(i);
+            self.stops.push((r, hit));
+            if !r.intersects(&self.lay.pane) {
+                continue;
+            }
+            g.fill(r, 4.0, if self.hover == hit { th.control_hover() } else { th.card() });
+            g.stroke(r, 4.0, th.card_stroke(), 1.0);
+            let digit = slots.iter().position(|k| *k == sound.key);
+            let name = R::new(r.l + 14.0, r.t, tile_w - if digit.is_some() { 48.0 } else { 28.0 }, SOUND_H);
+            g.text(&sound.name, Font::Body, name, Align::Start, th.text());
+            if let Some(at) = digit {
+                let mark = R::new(r.r - 30.0, r.t, 16.0, SOUND_H);
+                g.text(&(at + 1).to_string(), Font::Strong, mark, Align::End, th.accent());
+            }
+            let visible = R { t: r.t.max(self.lay.pane.t), b: r.b.min(self.lay.pane.b), ..r };
+            self.hits.push((visible, hit));
+        }
+        y += self.sounds.len().div_ceil(cols) as f32 * (SOUND_H + TILE_GAP);
+
+        g.unclip();
+        let content = y + scroll - self.lay.pane.t;
+        self.settings_max = (content - self.lay.pane.h()).max(0.0);
+        self.settings_scroll.target = self.settings_scroll.target.min(self.settings_max);
+        self.scrollbar(g, self.lay.pane, scroll, self.settings_max, Pane::Settings);
+    }
+}

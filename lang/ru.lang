@@ -211,3 +211,13 @@ voice.slow_motion = Замедленная съёмка
 voice.autotune = Автотюн
 voice.chord_choir = Хор аккордов
 voice.talkbox = Токбокс
+
+# The soundboard. Kept last: every key above a line makes the build look further for it.
+page.sounds = Звуки
+sounds.help = Клик играет, правый клик назначает цифру
+sounds.volume = Громкость звуков
+sounds.stop = Остановить все звуки
+sounds.stop.desc = Заглушить всё, что играет
+sounds.digit = Клавиша {digit}
+sounds.digit.held = Клавиша {digit}: {sound}
+sounds.digit.none = Без клавиши

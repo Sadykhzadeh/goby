@@ -44,6 +44,8 @@ pub struct DemoHost {
     pub opened: Option<Link>,
     pub hotkeys: bool,
     pub saves: Cell<u32>,
+    /// The sounds asked for, and "" for each stop.
+    pub played: Vec<String>,
     /// How the last start went, until the window asks for it.
     starting: Option<Result<(), String>>,
     autostart: bool,
@@ -91,6 +93,7 @@ impl Default for DemoHost {
             opened: None,
             hotkeys: true,
             saves: Cell::new(0),
+            played: Vec::new(),
             starting: None,
             autostart: false,
             shown: None,
@@ -305,6 +308,16 @@ impl Host for DemoHost {
         (*raw, *voiced) = tone_through(p);
         true
     }
+
+    fn play(&mut self, key: &str) {
+        self.played.push(key.into());
+    }
+
+    fn stop_sounds(&mut self) {
+        self.played.push(String::new());
+    }
+
+    fn sound_volume(&self, _: f32) {}
 
     fn recent_apps(&mut self) -> Vec<MicApp> {
         let app = |exe: &str, active: bool| MicApp {

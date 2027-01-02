@@ -381,7 +381,7 @@ fn slider_readouts_read_as_they_did_with_float_formatting() {
                 let signed = |v: f32| if v > 0.0 { format!("+{v}") } else { format!("{v}").replace('-', "−") };
                 let old = match k {
                     Knob::Tone => trf!("unit.semitones", &[("value", &signed(v))]),
-                    Knob::Volume | Knob::Mix => format!("{} %", (v * 100.0).round()),
+                    Knob::Volume | Knob::Mix | Knob::Sound => format!("{} %", (v * 100.0).round()),
                     Knob::Gain | Knob::Gate => trf!("unit.db", &[("value", &signed(v))]),
                 };
                 assert_eq!(app.readout(k), old, "{k:?} at {v}");
@@ -417,7 +417,10 @@ fn s_stars_and_unstars_the_chosen_voice_from_the_keyboard() {
 fn tab_visits_each_stop_once_in_drawing_order_and_wraps_both_ways() {
     let (mut app, _) = window(demo::settings(), false, WIDTH);
     let stops: Vec<Hit> = app.stops.iter().map(|(_, h)| *h).collect();
-    assert_eq!(&stops[..3], &[Hit::Nav(Page::Voices), Hit::Nav(Page::Programs), Hit::Nav(Page::Settings)]);
+    assert_eq!(
+        &stops[..4],
+        &[Hit::Nav(Page::Voices), Hit::Nav(Page::Sounds), Hit::Nav(Page::Programs), Hit::Nav(Page::Settings)]
+    );
     assert!(stops.iter().enumerate().all(|(i, h)| !stops[..i].contains(h)), "a stop listed twice");
     let mut seen = Vec::new();
     for _ in 0..stops.len() {
@@ -1339,4 +1342,52 @@ fn the_two_second_look_around_waits_for_an_animation_to_end() {
     app.host.clock += Duration::from_secs(2);
     app.housekeep();
     assert_eq!(app.apps_at, app.host.clock);
+}
+
+#[test]
+fn a_click_on_a_sound_plays_it_and_stop_silences_it() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    open(&mut app, Page::Sounds);
+    let tile = hit(&app, Hit::Sound(1));
+    app.down((tile.l + 5.0, tile.t + 5.0), false);
+    let stop = hit(&app, Hit::StopSounds);
+    app.down((stop.l + 5.0, stop.t + 5.0), false);
+    assert_eq!(app.host.played, [crate::sounds::key(1), ""]);
+}
+
+#[test]
+fn a_sound_is_given_a_digit_from_its_menu_and_only_a_choice_is_saved() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    open(&mut app, Page::Sounds);
+    let (first, second) = (crate::sounds::key(0), crate::sounds::key(1));
+    assert_eq!((app.digit_of(first), app.digit_of(second)), (Some(1), Some(2)), "the first nine by default");
+    let tile = hit(&app, Hit::Sound(1));
+    let at = (tile.l + 5.0, tile.t + 5.0);
+    let menu = app.right_click(at).expect("a menu");
+    assert_eq!((menu.labels.len(), menu.checked), (10, Some(1)));
+    app.menu_done(menu.pick, Some("1".into()));
+    assert_eq!((app.digit_of(first), app.digit_of(second)), (None, Some(1)), "a digit has one sound");
+    assert!(app.host.played.is_empty(), "a right click does not play");
+    let again = Settings::parse(&app.settings.render());
+    assert_eq!(again.sound_slots, app.settings.sound_slots);
+    assert_eq!(again.sound_slots.len(), 9);
+    // Back to how it was, and there is nothing to keep.
+    for (i, digit) in [(0, "1"), (1, "2")] {
+        let tile = hit(&app, Hit::Sound(i));
+        let menu = app.right_click((tile.l + 5.0, tile.t + 5.0)).expect("a menu");
+        app.menu_done(menu.pick, Some(digit.into()));
+    }
+    assert!(app.settings.sound_slots.is_empty(), "{:?}", app.settings.sound_slots);
+}
+
+#[test]
+fn a_sound_can_be_played_and_given_a_digit_from_the_keyboard() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    open(&mut app, Page::Sounds);
+    while app.focus != Hit::Sound(0) {
+        app.key(Key::Tab);
+    }
+    app.key(Key::Enter);
+    assert_eq!(app.host.played, [crate::sounds::key(0)]);
+    assert!(matches!(app.key(Key::Star), KeyAction::Menu(_)));
 }

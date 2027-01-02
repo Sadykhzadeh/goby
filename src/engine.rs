@@ -105,12 +105,10 @@ impl Shared {
     }
 
     /// Hands a sound (or a stop) to the capture thread.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn sound(&self, command: Command) {
         self.commands().push(command);
     }
 
-    #[allow(dead_code)]
     pub fn set_sound_volume(&self, volume: f32) {
         self.sound_volume.store(volume.to_bits(), Relaxed);
     }

@@ -17,6 +17,7 @@ mod controls;
 mod input;
 mod library;
 mod pages;
+mod sounds_page;
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
@@ -59,6 +60,8 @@ enum Knob {
     Mix,
     Gain,
     Gate,
+    /// How loud the soundboard is.
+    Sound,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,6 +81,8 @@ pub enum Pick {
     Mic,
     Out,
     Lang,
+    /// The digit of the sound in `App::slotting`.
+    Slot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,6 +110,7 @@ enum Shelf {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Page {
     Voices,
+    Sounds,
     Programs,
     Settings,
 }
@@ -145,6 +151,9 @@ enum Hit {
     CableSite,
     /// The Downloads folder, where the cable's archive lands.
     Downloads,
+    /// A sound's tile (index into `App::sounds`), and the row that silences them all.
+    Sound(usize),
+    StopSounds,
     /// The voice gallery as one keyboard stop; its arrows move within it. Never pointed at.
     Gallery,
 }
@@ -165,6 +174,7 @@ impl Knob {
             Knob::Mix => (0.0, 1.0, 0.05, 0.0),
             Knob::Gain => (-12.0, 24.0, 1.0, 0.0),
             Knob::Gate => (-80.0, -10.0, 1.0, -50.0),
+            Knob::Sound => (0.0, 2.0, 0.05, 1.0),
         }
     }
 }
@@ -174,6 +184,7 @@ impl Knob {
 struct Layout {
     /// The navigation rail on the left: Voices on top, Settings pinned to the bottom.
     nav_voices: R,
+    nav_sounds: R,
     nav_programs: R,
     nav_settings: R,
     // The voices page.
@@ -191,7 +202,8 @@ impl Layout {
     fn new(w: f32, h: f32) -> Layout {
         let (w, h) = (w.max(MIN_W), h.max(MIN_H));
         let nav_voices = R::new(4.0, 12.0, RAIL_W - 8.0, 40.0);
-        let nav_programs = R::new(4.0, nav_voices.b + 4.0, RAIL_W - 8.0, 40.0);
+        let nav_sounds = R::new(4.0, nav_voices.b + 4.0, RAIL_W - 8.0, 40.0);
+        let nav_programs = R::new(4.0, nav_sounds.b + 4.0, RAIL_W - 8.0, 40.0);
         let nav_settings = R::new(4.0, h - 12.0 - 40.0, RAIL_W - 8.0, 40.0);
         let left = RAIL_W + 8.0;
         let full = w - left - 24.0;
@@ -203,7 +215,7 @@ impl Layout {
         let column = full.min(SETTINGS_W);
         let title = R::new(left + (full - column) / 2.0, 16.0, column, 44.0);
         let pane = R { l: title.l, t: title.b + 8.0, r: title.r, b: h - 16.0 };
-        Layout { nav_voices, nav_programs, nav_settings, scope, quick, tabs, gallery, cols, title, pane }
+        Layout { nav_voices, nav_sounds, nav_programs, nav_settings, scope, quick, tabs, gallery, cols, title, pane }
     }
 }
 
@@ -354,6 +366,9 @@ pub struct App<H: Host> {
     tab_widths: Vec<f32>,
     latency: f32,
     glyphs: voices::Glyphs,
+    sounds: Vec<sounds_page::Sound>,
+    /// The sound whose digit menu is open.
+    slotting: String,
     raw: Box<[f32; SCOPE_LEN]>,
     voiced: Box<[f32; SCOPE_LEN]>,
     /// Something changed since the last frame was drawn.
@@ -461,6 +476,8 @@ impl<H: Host> App<H> {
             tab_widths: Vec::new(),
             latency: 0.0,
             glyphs: voices::Glyphs::new(48),
+            sounds: Vec::new(),
+            slotting: String::new(),
             raw: Box::new([0.0; SCOPE_LEN]),
             voiced: Box::new([0.0; SCOPE_LEN]),
             dirty: true,
@@ -481,6 +498,7 @@ impl<H: Host> App<H> {
         if !app.favorites().is_empty() {
             app.shelf = Shelf::Favorites;
         }
+        app.list_sounds();
         app.refresh_devices();
         // Without the cable nothing hears Goby yet: open on the steps that set it up.
         if app.cable.is_none() {
@@ -665,6 +683,7 @@ impl<H: Host> App<H> {
         let s = &self.settings;
         self.host.voice(self.voice, s.semitones, s.volume);
         self.host.mic(s.mic_gain_db, s.gate.then_some(s.gate_db), s.dry_mix, s.enabled);
+        self.host.sound_volume(s.sound_volume);
         self.dirty = true;
     }
 
@@ -743,6 +762,7 @@ impl<H: Host> App<H> {
             Knob::Mix => s.dry_mix,
             Knob::Gain => s.mic_gain_db,
             Knob::Gate => s.gate_db,
+            Knob::Sound => s.sound_volume,
         }
     }
 
@@ -759,6 +779,7 @@ impl<H: Host> App<H> {
             Knob::Mix => s.dry_mix = v,
             Knob::Gain => s.mic_gain_db = v,
             Knob::Gate => s.gate_db = v,
+            Knob::Sound => s.sound_volume = v,
         }
         self.apply();
     }
@@ -768,7 +789,7 @@ impl<H: Host> App<H> {
         let v = self.knob(k);
         match k {
             Knob::Tone => trf!("unit.semitones", &[("value", &signed(v))]),
-            Knob::Volume | Knob::Mix => format!("{} %", write_decimal((v * 100.0).round())),
+            Knob::Volume | Knob::Mix | Knob::Sound => format!("{} %", write_decimal((v * 100.0).round())),
             Knob::Gain | Knob::Gate => trf!("unit.db", &[("value", &signed(v))]),
         }
     }
@@ -943,7 +964,7 @@ mod tests {
 
     #[test]
     fn knob_ranges_hold_their_reset_values() {
-        for k in [Knob::Tone, Knob::Volume, Knob::Mix, Knob::Gain, Knob::Gate] {
+        for k in [Knob::Tone, Knob::Volume, Knob::Mix, Knob::Gain, Knob::Gate, Knob::Sound] {
             let (lo, hi, step, reset) = k.range();
             assert!(lo < hi && step > 0.0 && (lo..=hi).contains(&reset), "{k:?}");
             let steps = (hi - lo) / step;
@@ -993,7 +1014,10 @@ mod layout_tests {
             assert!(l.scope.b < l.quick.t && l.quick.b < l.tabs.t && l.tabs.b < l.gallery.t, "{w}x{h}: rows overlap");
             assert!(l.gallery.h() >= 2.0 * TILE_H, "{w}x{h}: fewer than two rows of voices");
             assert!(
-                l.nav_voices.b < l.nav_programs.t && l.nav_programs.b < l.nav_settings.t && l.nav_settings.b <= h,
+                l.nav_voices.b < l.nav_sounds.t
+                    && l.nav_sounds.b < l.nav_programs.t
+                    && l.nav_programs.b < l.nav_settings.t
+                    && l.nav_settings.b <= h,
                 "{w}x{h}: rail items overlap"
             );
             let tile_w = (l.gallery.w() - GUTTER - TILE_GAP * (l.cols - 1) as f32) / l.cols as f32;

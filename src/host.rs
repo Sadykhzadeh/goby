@@ -127,6 +127,12 @@ pub trait Host {
     /// changed since the last call.
     fn scope(&mut self, raw: &mut [f32; SCOPE_LEN], voiced: &mut [f32; SCOPE_LEN]) -> bool;
 
+    /// Plays the sound `key` names over the voice, from its start.
+    fn play(&mut self, key: &str);
+    fn stop_sounds(&mut self);
+    /// How loud the sounds are, 0 to 2.
+    fn sound_volume(&self, volume: f32);
+
     /// Programs that recently used the microphone, most recent first.
     fn recent_apps(&mut self) -> Vec<MicApp>;
     /// Points the chosen programs at the cable's record side `record`, hands the ones in

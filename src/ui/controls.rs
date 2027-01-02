@@ -46,7 +46,7 @@ impl<H: Host> App<H> {
         let yc = track.t + track.h() / 2.0;
         let dim = match k {
             Knob::Gate => !self.settings.gate,
-            Knob::Gain => false,
+            Knob::Gain | Knob::Sound => false,
             _ => !self.settings.enabled,
         };
         let accent = if dim { th.text_tertiary() } else { th.accent() };
@@ -223,7 +223,7 @@ impl<H: Host> App<H> {
                     g.icon(chevron, Font::Icon12, side, th.text_secondary())
                 }
                 Hit::Pick(_) => g.icon(glyph::CHEVRON_DOWN, Font::Icon12, side, th.text_secondary()),
-                Hit::None => {}
+                Hit::None | Hit::StopSounds => {}
                 _ => g.icon(glyph::OPEN, Font::Icon12, side, th.text_secondary()),
             }
             let target = if matches!(hit, Hit::Remove(_)) { R::new(r.r - 48.0, r.t + 18.0, 32.0, 32.0) } else { r };

@@ -6,7 +6,7 @@ use super::*;
 impl<H: Host> App<H> {
     /// Where the menu of the row `hit` opens: under its text. The row the keyboard is on
     /// may be scrolled out of view, and then its menu opens at the edge it is past.
-    fn under(&self, hit: Hit) -> Option<(f32, f32)> {
+    pub(super) fn under(&self, hit: Hit) -> Option<(f32, f32)> {
         let (row, _) = self.stops.iter().find(|(_, h)| *h == hit)?;
         Some((row.l + 52.0, clamp(row.b, self.lay.pane.t, self.lay.pane.b)))
     }
@@ -98,6 +98,7 @@ impl<H: Host> App<H> {
     fn popup_done(&mut self, pick: Option<Pick>, key: String) {
         match pick {
             None => self.route(key),
+            Some(Pick::Slot) => self.digit_chosen(&key),
             Some(Pick::Lang) => self.set_language(key),
             Some(pick) => {
                 let list = if pick == Pick::Mic { &self.inputs } else { &self.outputs };
@@ -232,6 +233,8 @@ impl<H: Host> App<H> {
                 }
             }
             Hit::Downloads => self.host.open(Link::Downloads),
+            Hit::Sound(i) => self.play_sound(i),
+            Hit::StopSounds => self.host.stop_sounds(),
             Hit::CableSite => {
                 self.cable_opened = true;
                 self.host.open(Link::Cable);
@@ -311,6 +314,9 @@ impl<H: Host> App<H> {
 
     fn go(&mut self, page: Page) {
         if self.page != page {
+            if page == Page::Sounds {
+                self.list_sounds();
+            }
             self.page = page;
             self.settings_scroll = Anim::default();
             // The page rises into place the way WinUI's do, unless animations are off
@@ -435,12 +441,15 @@ impl<H: Host> App<H> {
         }
     }
 
-    /// A right click stars or unstars the voice under it.
-    pub fn right_click(&mut self, p: (f32, f32)) {
+    /// A right click stars or unstars the voice under it, and opens a sound's digit menu.
+    pub fn right_click(&mut self, p: (f32, f32)) -> Option<Popup> {
         self.point(p);
-        if let Hit::Tile(i) | Hit::Star(i) = self.hit_at(self.mouse) {
-            self.toggle_favorite(i);
+        match self.hit_at(self.mouse) {
+            Hit::Tile(i) | Hit::Star(i) => self.toggle_favorite(i),
+            Hit::Sound(i) => return self.digit_popup(i),
+            _ => {}
         }
+        None
     }
 
     /// Scrolls the settings or programs page down by so many of its cards.
@@ -550,6 +559,10 @@ impl<H: Host> App<H> {
                 self.save();
                 return KeyAction::Handled;
             }
+        }
+        // The star key on a sound opens its digit menu, as a right click does.
+        if let (Key::Star, true, Hit::Sound(i)) = (key, self.keyboard, self.focus) {
+            return self.digit_popup(i).map_or(KeyAction::Ignored, KeyAction::Menu);
         }
         if self.page != Page::Voices {
             // Esc and Backspace go back, as in Windows Settings.

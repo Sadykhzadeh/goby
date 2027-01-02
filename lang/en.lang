@@ -212,3 +212,13 @@ voice.slow_motion = Slow motion
 voice.autotune = Auto-tune
 voice.chord_choir = Chord choir
 voice.talkbox = Talkbox
+
+# The soundboard. Kept last: every key above a line makes the build look further for it.
+page.sounds = Sounds
+sounds.help = Click to play, right-click to give it a digit
+sounds.volume = Sound volume
+sounds.stop = Stop all sounds
+sounds.stop.desc = Silences whatever is playing
+sounds.digit = Key {digit}
+sounds.digit.held = Key {digit}: {sound}
+sounds.digit.none = No key

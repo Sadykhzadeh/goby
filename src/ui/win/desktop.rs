@@ -12,11 +12,12 @@ use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 use windows::core::{HSTRING, PCWSTR, w};
 
 use super::updates::{self, Inbox};
+use crate::board::Command;
 use crate::engine::{self, Engine, Shared};
 use crate::gfx::Gfx;
 use crate::host::{AppState, Endpoint, Host, Link, MicApp, Pinned, SCOPE_LEN};
 use crate::settings::Settings;
-use crate::{apps, hotkeys, install, policy};
+use crate::{apps, hotkeys, install, policy, sounds};
 
 pub struct Desktop {
     pub hwnd: HWND,
@@ -41,6 +42,9 @@ pub struct Desktop {
     pub inbox: Arc<Mutex<Inbox>>,
     /// Update checks in a row that no host answered.
     pub unanswered: u32,
+    /// Every sound played so far, ready to play again. The audio thread gets a handle and
+    /// this one stays, so that thread never frees a clip.
+    sounds: Vec<(String, Arc<[f32]>)>,
 }
 
 impl Desktop {
@@ -62,6 +66,7 @@ impl Desktop {
             manifest: None,
             inbox: updates::inbox(),
             unanswered: 0,
+            sounds: Vec::new(),
         }
     }
 
@@ -70,6 +75,11 @@ impl Desktop {
             ShellExecuteW(Some(self.hwnd), w!("open"), target, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
         }
     }
+}
+
+/// What the mixer tells sounds apart by (FNV-1a).
+fn id(key: &str) -> u64 {
+    key.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
 
 impl Host for Desktop {
@@ -160,6 +170,31 @@ impl Host for Desktop {
     fn scope(&mut self, raw: &mut [f32; SCOPE_LEN], voiced: &mut [f32; SCOPE_LEN]) -> bool {
         self.shared.scope(raw, voiced);
         true
+    }
+
+    fn play(&mut self, key: &str) {
+        // Nobody would hear it, and it must not go off when the voice comes back.
+        if !self.engine.running() {
+            return;
+        }
+        let clip = match self.sounds.iter().find(|(k, _)| k == key) {
+            Some((_, clip)) => clip.clone(),
+            None => {
+                let Some(i) = (0..sounds::COUNT).find(|&i| sounds::key(i) == key) else { return };
+                let clip: Arc<[f32]> = sounds::render(i, engine::RATE).into();
+                self.sounds.push((key.into(), clip.clone()));
+                clip
+            }
+        };
+        self.shared.sound(Command::Play { id: id(key), clip });
+    }
+
+    fn stop_sounds(&mut self) {
+        self.shared.sound(Command::Stop);
+    }
+
+    fn sound_volume(&self, volume: f32) {
+        self.shared.set_sound_volume(volume);
     }
 
     fn recent_apps(&mut self) -> Vec<MicApp> {

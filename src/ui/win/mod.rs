@@ -435,7 +435,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 LRESULT(0)
             }
             WM_RBUTTONUP => {
-                app.right_click(point(lp, app.dpi));
+                if let Some(popup) = app.right_click(point(lp, app.dpi)) {
+                    let chosen = show_popup(&popup, hwnd, app.dpi);
+                    let Some(app) = app_of(hwnd) else { return LRESULT(0) };
+                    app.menu_done(popup.pick, chosen);
+                }
                 LRESULT(0)
             }
             WM_LBUTTONUP => {

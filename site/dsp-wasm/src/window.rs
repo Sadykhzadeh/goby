@@ -197,7 +197,9 @@ pub extern "C" fn ui_up() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn ui_right(x: f32, y: f32) {
-    app().right_click((x, y));
+    if let Some(p) = app().right_click((x, y)) {
+        show(p);
+    }
 }
 
 #[unsafe(no_mangle)]

@@ -110,6 +110,7 @@ pub mod glyph {
     pub const MINIMIZE: u16 = 0xE921;
     pub const POWER: u16 = 0xE7E8;
     pub const KEYBOARD: u16 = 0xE765;
+    pub const SOUNDS: u16 = 0xE995;
     pub const SETTINGS: u16 = 0xE713;
     pub const VOICES: u16 = 0xE76E;
     pub const APPS: u16 = 0xE71D;
@@ -172,6 +173,7 @@ pub mod glyph {
                 "M4 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2zM4 8.5h1.8l1.4-2.8 2 5 1.3-2.2H12",
             )],
             MINIMIZE => &[(false, "M3 8h10")],
+            SOUNDS => &[(false, "M2 8v0M4.4 6v4M6.8 3v10M9.2 5v6M11.6 2.5v11M14 7v2")],
             POWER => &[(false, "M8 1.8v5.6M4.6 3.9a5.4 5.4 0 1 0 6.8 0")],
             KEYBOARD => &[(
                 false,
@@ -250,6 +252,7 @@ mod tests {
             MINIMIZE,
             POWER,
             KEYBOARD,
+            SOUNDS,
             SETTINGS,
             VOICES,
             APPS,

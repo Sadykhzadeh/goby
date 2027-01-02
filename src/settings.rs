@@ -49,6 +49,11 @@ pub struct Settings {
     pub presets: Vec<Preset>,
     /// Look for a newer signed release once a day.
     pub updates: bool,
+    /// How loud the soundboard plays.
+    pub sound_volume: f32,
+    /// The sounds on the digits 1 to 9, empty for a digit with none. No entries at all
+    /// means nothing was chosen.
+    pub sound_slots: Vec<String>,
     /// When that was last done, in seconds since 1970.
     pub update_checked: u64,
     /// A language code from `lang::LANGUAGES`, or "auto" for the system's.
@@ -160,6 +165,8 @@ impl Default for Settings {
             favorites: Vec::new(),
             presets: Vec::new(),
             updates: true,
+            sound_volume: 1.0,
+            sound_slots: Vec::new(),
             update_checked: 0,
             lang: "auto".into(),
             window: None,
@@ -184,6 +191,16 @@ fn list(dst: &mut Vec<String>, v: &str) {
 
 fn join(items: &[String]) -> String {
     items.iter().map(|s| s.replace('%', "%25").replace(',', "%2C")).collect::<Vec<_>>().join(",")
+}
+
+/// The soundboard's digits in order, written like a list but keeping empty places and case,
+/// as a sound can be a file's name.
+fn slots(dst: &mut Vec<String>, v: &str) {
+    dst.clear();
+    if !v.is_empty() {
+        let plain = |s: &str| s.trim().replace("%2C", ",").replace("%25", "%");
+        dst.extend(v.split(',').take(9).map(plain));
+    }
 }
 
 /// A switch: 1, true, on or yes, and 0, false, off or no, in any case. Anything else leaves
@@ -423,6 +440,8 @@ impl Settings {
                 "updates" => switch(&mut s.updates, v),
                 "update_checked" => s.update_checked = whole(v).unwrap_or(0),
                 "dry_mix" => s.dry_mix = number(v, s.dry_mix, 0.0, 1.0),
+                "sound_volume" => s.sound_volume = number(v, s.sound_volume, 0.0, 2.0),
+                "sounds" => slots(&mut s.sound_slots, v),
                 "lang" => {
                     let code = v.to_ascii_lowercase();
                     if crate::lang::find(&code).is_some() {
@@ -445,7 +464,7 @@ impl Settings {
 
     pub fn render(&self) -> String {
         format!(
-            "input={}\noutput={}\nvoice={}\nsemitones={}\nvolume={}\nmonitor={}\nenabled={}\nmic_gain_db={}\ngate={}\ngate_db={}\ndry_mix={}\nexclusive_mic={}\nrouted={}\nunroute={}\ncable_named_tried={}\ntray={}\ntray_told={}\nhotkeys={}\nfavorites={}\npresets={}\nupdates={}\nupdate_checked={}\nlang={}\nwindow={}\n{}",
+            "input={}\noutput={}\nvoice={}\nsemitones={}\nvolume={}\nmonitor={}\nenabled={}\nmic_gain_db={}\ngate={}\ngate_db={}\ndry_mix={}\nexclusive_mic={}\nrouted={}\nunroute={}\ncable_named_tried={}\ntray={}\ntray_told={}\nhotkeys={}\nfavorites={}\npresets={}\nupdates={}\nupdate_checked={}\nlang={}\nwindow={}\nsound_volume={}\nsounds={}\n{}",
             one_line(&self.input),
             one_line(&self.output),
             one_line(&self.voice),
@@ -480,6 +499,8 @@ impl Settings {
             self.update_checked,
             self.lang,
             self.window.map_or(String::new(), |p| format!("{},{},{},{},{}", p.x, p.y, p.w, p.h, p.maximized as u8)),
+            write_decimal(self.sound_volume),
+            one_line(&join(&self.sound_slots)),
             self.unknown,
         )
     }
@@ -611,6 +632,8 @@ mod tests {
                 Preset { voice: "robot".into(), semitones: -2.5, dry_mix: 0.0, volume: 1.25 },
             ],
             updates: false,
+            sound_volume: 0.5,
+            sound_slots: vec![String::new(), "beep".into()],
             update_checked: 1_794_000_000,
             lang: "ru".into(),
             window: Some(Placement { x: -1500, y: 40, w: 1000, h: 720, maximized: true }),
@@ -1087,6 +1110,8 @@ mod tests {
             favorites: vec!["demon".into(), "robot".into()],
             presets: vec![Preset { voice: "robot".into(), semitones: -2.5, dry_mix: 0.0, volume: 1.25 }],
             updates: false,
+            sound_volume: 0.35,
+            sound_slots: vec!["Boo, hiss 100%.mp3".into(), String::new(), "beep".into()],
             update_checked: 1_794_000_000,
             lang: "ru".into(),
             window: Some(Placement { x: -1500, y: 40, w: 1000, h: 720, maximized: true }),
