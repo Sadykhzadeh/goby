@@ -274,16 +274,46 @@ pub extern "C" fn ui_blur() {
     app().blur();
 }
 
-/// Ctrl+Alt+G (0), Page Down (1), Page Up (2), when the hotkeys switch is on.
+/// Ctrl+Alt+G (0), Page Down (1), Page Up (2), R (3), when the hotkeys switch is on.
 #[unsafe(no_mangle)]
 pub extern "C" fn ui_hotkey(k: u32) -> bool {
     let a = app();
-    let action = [Hotkey::Toggle, Hotkey::Next, Hotkey::Previous].get(k as usize).copied();
+    let action = [Hotkey::Toggle, Hotkey::Next, Hotkey::Previous, Hotkey::Random].get(k as usize).copied();
     let on = a.host.hotkeys;
     if let Some(action) = action.filter(|_| on) {
         a.hotkey(action);
     }
     on
+}
+
+/// The samples of the sound last asked for, for the page to play.
+static mut SOUND: Vec<f32> = Vec::new();
+
+/// What the last event asked of the soundboard: nothing (-1), silence (0), or to play this
+/// many samples at 48 kHz from `ui_sound_data`.
+#[unsafe(no_mangle)]
+pub extern "C" fn ui_sound() -> i32 {
+    let samples = sound(app()).map(|s| {
+        let n = s.len() as i32;
+        unsafe { SOUND = s };
+        n
+    });
+    samples.unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ui_sound_data() -> *const f32 {
+    unsafe { (*(&raw const SOUND)).as_ptr() }
+}
+
+/// The sound asked for since the last call, at the board's volume; empty to stop.
+fn sound(a: &mut App<DemoHost>) -> Option<Vec<f32>> {
+    let key = a.host.played.pop()?;
+    a.host.played.clear();
+    let volume = a.host.sound_volume.get();
+    let i = (0..crate::sounds::COUNT).find(|&i| crate::sounds::key(i) == key);
+    let samples = i.map_or_else(Vec::new, |i| crate::sounds::render(i, 48_000));
+    Some(samples.into_iter().map(|s| (s * volume).clamp(-1.0, 1.0)).collect())
 }
 
 /// Hear yourself on or off, from the page's own button.
@@ -368,6 +398,16 @@ mod tests {
         let a = window(Settings { semitones: 3.0, gate: false, ..settings("ru") });
         assert!(status(&a).starts_with("Миньон\nТон +3 "), "{}", status(&a));
         assert!(status(&a).ends_with(" дБ\n"), "{}", status(&a));
+    }
+
+    #[test]
+    fn a_sound_asked_for_is_handed_to_the_page_once() {
+        let mut a = window(demo::settings());
+        assert_eq!(sound(&mut a), None);
+        a.hotkey(Hotkey::Random);
+        let samples = sound(&mut a).expect("a sound");
+        assert!(!samples.is_empty() && samples.iter().all(|s| s.abs() <= 1.0));
+        assert_eq!(sound(&mut a), None);
     }
 
     #[test]

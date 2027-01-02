@@ -46,6 +46,7 @@ pub struct DemoHost {
     pub saves: Cell<u32>,
     /// The sounds asked for, and "" for each stop.
     pub played: Vec<String>,
+    pub sound_volume: Cell<f32>,
     /// What the in-game picker shows while it is open.
     pub picker: Option<Vec<String>>,
     /// How the last start went, until the window asks for it.
@@ -98,6 +99,7 @@ impl Default for DemoHost {
             hotkeys: true,
             saves: Cell::new(0),
             played: Vec::new(),
+            sound_volume: Cell::new(1.0),
             picker: None,
             starting: None,
             autostart: false,
@@ -338,7 +340,9 @@ impl Host for DemoHost {
         self.played.push(String::new());
     }
 
-    fn sound_volume(&self, _: f32) {}
+    fn sound_volume(&self, volume: f32) {
+        self.sound_volume.set(volume);
+    }
 
     fn recent_apps(&mut self) -> Vec<MicApp> {
         let app = |exe: &str, active: bool| MicApp {

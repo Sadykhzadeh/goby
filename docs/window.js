@@ -6,7 +6,7 @@ const FONTS = [`12px ${TEXT}`, `14px ${TEXT}`, `600 14px ${TEXT}`, `600 20px ${D
 // In the order of ui_key's list in site/dsp-wasm/src/window.rs.
 const KEYS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "Escape", "Backspace", "s",
   "Tab", "Shift+Tab", "Enter", " "];
-const HOTKEYS = { KeyG: 0, PageDown: 1, PageUp: 2 };
+const HOTKEYS = { KeyG: 0, PageDown: 1, PageUp: 2, KeyR: 3 };
 const LINKS = [, "https://azer.one", "https://vb-audio.com/Cable/"];
 const PIXELS = 16e6; // Safari on a phone leaves a canvas of more than 16.7 million blank
 const BG = "#201e1b"; // Mica over a warm wallpaper, as near as a flat colour gets
@@ -190,9 +190,32 @@ function kick() {
   }
 }
 
+// The soundboard: the window makes a sound's samples, the page plays them, four at most.
+let boardContext = null;
+const sounding = [];
+function board() {
+  const n = x.ui_sound();
+  if (n < 0) return;
+  sounding.splice(0, n ? Math.max(0, sounding.length - 3) : sounding.length).forEach(s => s.stop());
+  if (!n) return;
+  boardContext ??= new AudioContext();
+  boardContext.resume();
+  const buffer = boardContext.createBuffer(1, n, 48000);
+  buffer.copyToChannel(new Float32Array(x.memory.buffer, x.ui_sound_data(), n), 0);
+  const source = new AudioBufferSourceNode(boardContext, { buffer });
+  source.connect(boardContext.destination);
+  source.onended = () => {
+    const i = sounding.indexOf(source);
+    if (i >= 0) sounding.splice(i, 1);
+  };
+  source.start();
+  sounding.push(source);
+}
+
 // After every event: draw, follow a link, and start, stop or retune the voice.
 function after() {
   kick();
+  board();
   const wants = x.ui_wants(), link = LINKS[wants >> 8];
   if (link) window.open(link, "_blank", "noopener");
   if (!!(wants & 1) !== wantsLive) live(wantsLive = !wantsLive);
