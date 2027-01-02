@@ -90,15 +90,32 @@ struct Clips(Mutex<ClipList>);
 #[derive(Default)]
 struct ClipList(Vec<(String, u64, Arc<[f32]>)>);
 
+/// How many samples stay decoded for playing again: 32 MiB of them, about three minutes.
+const CLIPS_KEPT: usize = (32 << 20) / size_of::<f32>();
+
 impl ClipList {
     fn get(&self, key: &str, size: u64) -> Option<Arc<[f32]>> {
         self.0.iter().find(|(k, s, _)| k == key && *s == size).map(|(.., clip)| clip.clone())
     }
 
     fn keep(&mut self, key: &str, size: u64, clip: Arc<[f32]>) -> Arc<[f32]> {
+        // Pressed again while it was being made, it is here already.
+        if let Some(there) = self.get(key, size) {
+            return there;
+        }
         // What an older file of this name left goes once the mixer is done with it.
         self.0.retain(|(k, _, old)| k != key || Arc::strong_count(old) > 1);
         self.0.push((key.into(), size, clip.clone()));
+        // The oldest make room, but never one the mixer still holds: dropped here, it would
+        // be freed on the audio thread.
+        let mut total: usize = self.0.iter().map(|(.., c)| c.len()).sum();
+        self.0.retain(|(.., c)| {
+            let goes = total > CLIPS_KEPT && Arc::strong_count(c) == 1;
+            if goes {
+                total -= c.len();
+            }
+            !goes
+        });
         clip
     }
 }
@@ -420,5 +437,28 @@ impl Host for Desktop {
 
     fn installed(&self) -> bool {
         install::is_installed_copy()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decoded_sounds_are_bounded_and_one_per_name_but_none_in_use_is_let_go() {
+        let clip = |n: usize| -> Arc<[f32]> { vec![0.0; n].into() };
+        let mut list = ClipList::default();
+        let playing = list.keep("playing", 1, clip(CLIPS_KEPT / 2));
+        drop(list.keep("old", 1, clip(CLIPS_KEPT / 4)));
+        drop(list.keep("newer", 1, clip(CLIPS_KEPT / 4)));
+        assert_eq!(list.0.len(), 3, "all of them fit");
+        drop(list.keep("newest", 1, clip(CLIPS_KEPT / 4)));
+        let names: Vec<&str> = list.0.iter().map(|(k, ..)| k.as_str()).collect();
+        assert_eq!(names, ["playing", "newer", "newest"], "the oldest not in use made room");
+        // Made twice, kept once.
+        let first = list.keep("newest", 1, clip(8));
+        assert_eq!(first.len(), CLIPS_KEPT / 4);
+        assert_eq!(list.0.len(), 3);
+        drop(playing);
     }
 }
