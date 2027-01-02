@@ -69,6 +69,16 @@ microphone ──WASAPI (shared, 10 ms)────▶ gain + gate ─▶ voice 
   or with *Low latency* in exclusive mode at the device's shortest period (float, int32 or
   int16, converted by Goby). Where a device supports it (VB-Cable does), the output uses
   `IAudioClient3` low-latency periods. Audio threads register with MMCSS as "Pro Audio".
+- **Soundboard.** Sounds are mixed in after the voice, so they are not transformed, and go
+  wherever the voice goes. Up to four play at once; a soft limit above 0.8 keeps the sum
+  inside full scale, and with nothing playing the voice passes bit for bit. The window
+  hands a sound to the audio thread as a shared buffer and keeps its own handle, so that
+  thread never allocates or frees. The built-in sounds are synthesised when first played.
+  Your own, in `%APPDATA%\Goby\sounds`, are decoded by Media Foundation on a worker thread;
+  its DLLs are loaded only then, as the N editions of Windows come without them.
+- **Sound picker.** Ctrl+Alt+S shows a topmost window that never takes the focus and lets
+  the mouse through. While it is up, and only then, 0 to 9 and Esc are registered with
+  `RegisterHotKey`; no hooks, no injection. It closes after a choice or four seconds.
 - **Clock drift.** The microphone and the cable run on different clocks. Each output reads
   through a lock-free ring with a tiny resampler that nudges its rate (±0.5 % at most) to
   keep the ring at one microphone packet plus 2 ms, so latency stays flat for hours

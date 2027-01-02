@@ -53,6 +53,8 @@ Every voice is a one-line recipe in [`src/voices.rs`](src/voices.rs), built from
 - **Ctrl+Alt+G**, or a middle click on the tray icon, switches the effect on and off; **Ctrl+Alt+Page Down / Page Up** step through the voices, even in a fullscreen app.
 - **Star** a voice (or right-click it, or press **S** while it is chosen) for the Favorites tab. The hotkeys then cycle only your favorites, and the tray menu lists just them.
 - Tune pitch, volume or how much of your own voice to mix in, then **Save as my voice**.
+- The **Sounds** page is a soundboard: a click plays a sound into the same stream as your voice, so the chosen programs hear it, and so do you with *Hear myself* on. Twelve sounds are built in, and **Add sounds** opens a folder for your own wav, mp3, m4a or flac files (the first 15 seconds of each).
+- In a game, **Ctrl+Alt+S** opens a small picker: press a digit to play its sound, **0** for a random one, **Esc** to close. **Ctrl+Alt+R** plays a random sound at once. Right-click a sound to choose its digit. The picker cannot show over exclusive fullscreen, but its keys still work there.
 - The window works from the keyboard too: **Tab** and **Shift+Tab** move between its controls, **Enter** or **Space** presses one, the arrow keys pick a voice or move a slider, and **Escape** goes back to the voices.
 - Closing the window keeps Goby in the tray, and it opens again where you left it; *Start with Windows* is there, off until you turn it on.
 
@@ -60,7 +62,7 @@ Every voice is a one-line recipe in [`src/voices.rs`](src/voices.rs), built from
 
 ## FAQ
 
-**Will an anti-cheat mind it?** Goby never touches the game. It does not inject anything or read its memory; the game only sees one more microphone, made by VB-Audio's ordinary signed driver.
+**Will an anti-cheat mind it?** Goby never touches the game. It does not inject anything or read its memory; the sound picker is an ordinary window on top, and it takes the digits and Esc with Windows' own hotkeys only while it is open; the game only sees one more microphone, made by VB-Audio's ordinary signed driver.
 
 **Can other programs still use my microphone?** Yes. Goby shares it. *Low latency* under Settings > Advanced takes it exclusively for about 11 ms less delay, and then nothing else can record from it while Goby runs.
 
