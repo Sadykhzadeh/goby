@@ -1494,3 +1494,17 @@ fn the_website_does_not_offer_a_picker_it_does_not_have() {
         assert_eq!(app.hits.iter().any(|(_, h)| *h == Hit::AddSounds), !web);
     }
 }
+
+#[test]
+fn the_picker_stays_shut_while_no_voice_runs() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.host.faults.refuse = Some("The microphone is in use by another program");
+    app.restart();
+    wait(&mut app, 1);
+    app.hotkey(Hotkey::Picker);
+    assert!(app.host.picker.is_none(), "the digits stay the game's");
+    app.host.faults.refuse = None;
+    wait(&mut app, 3);
+    app.hotkey(Hotkey::Picker);
+    assert!(app.host.picker.is_some());
+}

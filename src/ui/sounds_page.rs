@@ -143,6 +143,10 @@ impl<H: Host> App<H> {
     }
 
     pub(super) fn picker_event(&mut self, event: PickerEvent) {
+        // With no voice running nothing would sound: not worth taking the digits for.
+        if event == PickerEvent::Toggle && !self.picker.is_open() && !(self.healthy && self.host.running()) {
+            return;
+        }
         match self.picker.on(event, self.host.now()) {
             PickerStep::Nothing => {}
             PickerStep::Open => {
