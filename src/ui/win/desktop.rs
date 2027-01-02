@@ -44,6 +44,8 @@ pub struct Desktop {
     /// Update checks in a row that no host answered.
     pub unanswered: u32,
     sounds: Arc<Clips>,
+    /// A file the last attempt to play could not read, until the window takes note.
+    unreadable: Arc<Mutex<Option<String>>>,
     /// The in-game picker while it is up.
     overlay: Option<HWND>,
 }
@@ -68,6 +70,7 @@ impl Desktop {
             inbox: updates::inbox(),
             unanswered: 0,
             sounds: Arc::default(),
+            unreadable: Arc::default(),
             overlay: None,
         }
     }
@@ -227,7 +230,10 @@ impl Host for Desktop {
             Some(_) => (String::new(), 0),
             None => {
                 let Some(path) = sounds_dir().map(|dir| format!("{dir}\\{key}")) else { return };
-                let Some(size) = files::size(&path) else { return };
+                let Some(size) = files::size(&path) else {
+                    *self.unreadable.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.into());
+                    return;
+                };
                 (path, size)
             }
         };
@@ -237,16 +243,23 @@ impl Host for Desktop {
         }
         // Making or reading a sound takes long enough to hold up the window.
         let (cache, shared, key) = (self.sounds.clone(), self.shared.clone(), key.to_string());
+        let unreadable = self.unreadable.clone();
         crate::spawn(Box::new(move || {
             let samples = match built_in {
                 Some(i) => Some(sounds::render(i, engine::RATE)),
                 None => decode::decode(&path, engine::RATE),
             };
-            if let Some(samples) = samples {
-                let clip = lock(&cache).keep(&key, size, samples.into());
-                shared.sound(Command::Play { id: id(&key), clip });
-            }
+            let Some(samples) = samples else {
+                *unreadable.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
+                return;
+            };
+            let clip = lock(&cache).keep(&key, size, samples.into());
+            shared.sound(Command::Play { id: id(&key), clip });
         }));
+    }
+
+    fn unreadable(&mut self) -> Option<String> {
+        self.unreadable.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     fn stop_sounds(&mut self) {

@@ -137,6 +137,7 @@ impl<H: Host> App<H> {
 
     pub(super) fn play_sound(&mut self, i: usize) {
         if let Some(sound) = self.sounds.get(i) {
+            self.dirty |= self.unreadable.take().is_some();
             self.host.play(&sound.key);
         }
     }
@@ -225,8 +226,15 @@ impl<H: Host> App<H> {
         let mut y = self.lay.pane.t - scroll;
         g.clip(self.lay.pane);
 
-        let help = tr!("sounds.help");
-        g.text(help, Font::Caption, R::new(x + 2.0, y, w, 18.0), Align::Start, th.text_secondary());
+        // A file that did not play is named where the eye goes for what a click does.
+        let (help, color) = match &self.unreadable {
+            Some(key) => {
+                let name = self.sounds.iter().find(|s| s.key == *key).map_or(key.as_str(), |s| &s.name);
+                (trf!("sounds.unreadable", &[("sound", name)]), th.accent())
+            }
+            None => (tr!("sounds.help").into(), th.text_secondary()),
+        };
+        g.text(&help, Font::Caption, R::new(x + 2.0, y, w, 18.0), Align::Start, color);
         y += 30.0;
         self.slider_card(g, &mut y, Knob::Sound, glyph::VOLUME, tr!("sounds.volume"));
         let (stop, stop_desc) = (tr!("sounds.stop"), tr!("sounds.stop.desc"));

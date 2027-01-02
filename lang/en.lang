@@ -237,3 +237,4 @@ sound.laser = Laser
 sound.quack = Quack
 sound.whistle = Whistle
 sound.applause = Applause
+sounds.unreadable = Could not read {sound}: try it as wav or mp3

@@ -47,6 +47,8 @@ pub struct DemoHost {
     /// The sounds asked for, and "" for each stop.
     pub played: Vec<String>,
     pub sound_volume: Cell<f32>,
+    /// A file to report as one that cannot be read.
+    pub unreadable: Option<String>,
     /// What the in-game picker shows while it is open.
     pub picker: Option<Vec<String>>,
     /// How the last start went, until the window asks for it.
@@ -101,6 +103,7 @@ impl Default for DemoHost {
             played: Vec::new(),
             sound_volume: Cell::new(1.0),
             picker: None,
+            unreadable: None,
             starting: None,
             autostart: false,
             shown: None,
@@ -334,6 +337,10 @@ impl Host for DemoHost {
 
     fn play(&mut self, key: &str) {
         self.played.push(key.into());
+    }
+
+    fn unreadable(&mut self) -> Option<String> {
+        self.unreadable.take()
     }
 
     fn stop_sounds(&mut self) {

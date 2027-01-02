@@ -236,3 +236,4 @@ sound.laser = Лазер
 sound.quack = Кряк
 sound.whistle = Свист
 sound.applause = Аплодисменты
+sounds.unreadable = Не удалось прочитать {sound}: попробуйте wav или mp3

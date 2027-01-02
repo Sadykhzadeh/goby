@@ -1464,3 +1464,18 @@ fn every_built_in_sound_has_a_name_in_each_language() {
         }
     }
 }
+
+#[test]
+fn a_file_that_cannot_be_read_is_named_until_another_sound_is_played() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.host.faults.sounds = vec!["Air raid.mp3".into()];
+    open(&mut app, Page::Sounds);
+    let said = "Could not read Air raid: try it as wav or mp3";
+    app.host.unreadable = Some("Air raid.mp3".into());
+    wait(&mut app, 1);
+    assert!(drawn(&mut app).iter().any(|t| t == said));
+    app.draw(&Record::default());
+    let tile = hit(&app, Hit::Sound(0));
+    app.down((tile.l + 5.0, tile.t + 5.0), false);
+    assert!(!drawn(&mut app).iter().any(|t| t == said));
+}

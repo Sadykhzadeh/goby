@@ -142,6 +142,8 @@ pub trait Host {
     /// name of a file in the folder.
     fn play(&mut self, key: &str);
     fn stop_sounds(&mut self);
+    /// A file that `play` could not read since the last call.
+    fn unreadable(&mut self) -> Option<String>;
     /// Shows the in-game picker with these lines and takes the digits and Esc while it is up;
     /// None takes it away and gives the keys back.
     fn picker(&mut self, lines: Option<&[String]>);

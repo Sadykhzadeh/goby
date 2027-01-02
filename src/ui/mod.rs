@@ -373,6 +373,8 @@ pub struct App<H: Host> {
     /// There is a folder for the user's own sounds.
     own_folder: bool,
     picker: sounds_page::Picker,
+    /// The sound whose file could not be read, until another is played.
+    unreadable: Option<String>,
     random: u64,
     raw: Box<[f32; SCOPE_LEN]>,
     voiced: Box<[f32; SCOPE_LEN]>,
@@ -485,6 +487,7 @@ impl<H: Host> App<H> {
             slotting: String::new(),
             own_folder: false,
             picker: Default::default(),
+            unreadable: None,
             random: 0x9e37_79b9_7f4a_7c15,
             raw: Box::new([0.0; SCOPE_LEN]),
             voiced: Box::new([0.0; SCOPE_LEN]),
@@ -913,6 +916,10 @@ impl<H: Host> App<H> {
             self.restart();
         }
         self.picker_event(sounds_page::PickerEvent::Tick);
+        if let Some(key) = self.host.unreadable() {
+            self.unreadable = Some(key);
+            self.dirty = true;
+        }
         if std::mem::take(&mut self.scrolled) && self.pointed {
             self.hover_now();
         }
