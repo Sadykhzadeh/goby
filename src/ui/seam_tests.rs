@@ -1323,3 +1323,20 @@ fn a_switch_asks_for_frames_the_moment_it_is_flipped() {
     app.advance();
     assert_eq!(app.switches[Switch::Monitor as usize].value, 0.0);
 }
+
+#[test]
+fn the_two_second_look_around_waits_for_an_animation_to_end() {
+    let mut app = animating();
+    let looked = app.apps_at;
+    app.host.clock += Duration::from_secs(2);
+    app.housekeep();
+    assert_eq!(app.apps_at, looked, "a few milliseconds of asking Windows would drop frames");
+    // Never for long: something that keeps moving does not stop Goby watching.
+    app.host.clock += Duration::from_secs(2);
+    app.housekeep();
+    assert_eq!(app.apps_at, app.host.clock);
+    run(&mut app, Duration::from_secs(2), 60);
+    app.host.clock += Duration::from_secs(2);
+    app.housekeep();
+    assert_eq!(app.apps_at, app.host.clock);
+}

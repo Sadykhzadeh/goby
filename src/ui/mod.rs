@@ -863,7 +863,9 @@ impl<H: Host> App<H> {
                 self.dirty = true;
             }
         }
-        if now.saturating_sub(self.apps_at) >= Duration::from_secs(2) {
+        // Asking Windows takes milliseconds, which an animation would lose frames to.
+        let since = now.saturating_sub(self.apps_at);
+        if since >= Duration::from_secs(3) || since >= Duration::from_secs(2) && !self.moving() {
             self.sync_apps();
             self.rejoin_chosen_devices();
             self.follow_default_output();
