@@ -23,6 +23,11 @@ const KEYS: [&str; 12] = [
 
 pub const COUNT: usize = KEYS.len();
 
+/// What evens out the loudness of the sounds: each one's peak in percent, and how hard its
+/// peaks are squeezed first, in halves. Set by measurement; a test holds them within 3 dB.
+const LEVELS: [(u8, u8); COUNT] =
+    [(31, 0), (80, 6), (80, 0), (37, 0), (80, 0), (45, 0), (80, 10), (80, 0), (54, 0), (80, 3), (33, 0), (62, 6)];
+
 /// A short id of the sound, empty when there is no such sound.
 pub fn key(index: usize) -> &'static str {
     KEYS.get(index).copied().unwrap_or("")
@@ -362,7 +367,8 @@ fn play(note: Note, rate: f32, hiss: &mut Hiss, out: &mut [f32]) {
     }
 }
 
-/// The sound at `index` as mono samples at `rate` Hz, its peak at 0.8, silent at both ends.
+/// The sound at `index` as mono samples at `rate` Hz, peaking at 0.8 or below so that all are
+/// about as loud, and silent at both ends.
 /// Empty when there is no such sound. The same call always gives the same samples.
 pub fn render(index: usize, rate: u32) -> Vec<f32> {
     let notes = score(index);
@@ -380,10 +386,11 @@ pub fn render(index: usize, rate: u32) -> Vec<f32> {
     let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
     if peak > 0.0 {
         // Drums and claps are all peaks: squeezed, so they are not lost next to the horn.
-        let squeeze = if matches!(index, 1 | 6 | 11) { 3.0 } else { 0.0 };
+        let (percent, halves) = LEVELS.get(index).copied().unwrap_or_default();
+        let (top, squeeze) = (f32::from(percent) * 0.01, f32::from(halves) * 0.5);
         for x in &mut out {
             let v = *x / peak;
-            *x = 0.8 * v * (1.0 + squeeze) / (1.0 + squeeze * v.abs());
+            *x = top * v * (1.0 + squeeze) / (1.0 + squeeze * v.abs());
         }
     }
     out
@@ -392,6 +399,7 @@ pub fn render(index: usize, rate: u32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fx::{Biquad, Shape};
 
     const ID: [&str; COUNT] = KEYS;
     const RATES: [u32; 7] = [8000, 11_025, 22_050, 44_100, 48_000, 96_000, 192_000];
@@ -411,6 +419,10 @@ mod tests {
 
     fn rms(x: &[f32]) -> f32 {
         (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
+    }
+
+    fn peak(x: &[f32]) -> f32 {
+        x.iter().fold(0.0f32, |m, v| m.max(v.abs()))
     }
 
     /// The strongest frequency between `lo` and `hi` Hz, in steps of 2 Hz (Goertzel).
@@ -472,14 +484,35 @@ mod tests {
                 let x = render(i, rate);
                 assert!((x.len() as f32 / rate as f32 - seconds).abs() < 0.002, "{name} at {rate}");
                 assert!(x.iter().all(|v| v.is_finite()), "{name} at {rate}");
-                let peak = x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
-                assert!((0.79..=0.801).contains(&peak), "{name} at {rate} peaks at {peak}");
+                let peak = peak(&x);
+                assert!((0.25..=0.8001).contains(&peak), "{name} at {rate} peaks at {peak}");
                 assert_eq!((x[0], x[x.len() - 1]), (0.0, 0.0), "{name} at {rate}");
                 // No step out of silence, and the end has died down.
                 assert!(cut(&x, rate, 0.0, 0.0005).iter().all(|v| v.abs() < 0.4), "{name} at {rate} clicks");
                 let tail = &x[x.len() - rate as usize / 200..];
                 assert!(tail.iter().all(|v| v.abs() < 0.01), "{name} at {rate} is cut off");
             }
+        }
+    }
+
+    /// How loud the sounding part is, in dB: mean square over the 50 ms stretches within
+    /// 20 dB of the loudest, weighted roughly as the ear hears (ITU-R BS.1770's K).
+    fn loudness(x: &[f32], rate: u32) -> f32 {
+        let mut shelf = Biquad::high_shelf(rate as f32, 1500.0, 4.0);
+        let mut low = Biquad::new(Shape::High, rate as f32, 38.0, 0.5);
+        let heard: Vec<f32> = x.iter().map(|v| low.process(shelf.process(*v))).collect();
+        let power: Vec<f32> = heard.chunks(rate as usize / 20).map(|c| rms(c).powi(2)).collect();
+        let max = power.iter().fold(0.0f32, |m, v| m.max(*v));
+        let (sum, n) = power.iter().filter(|v| **v > max / 100.0).fold((0.0, 0), |(s, n), v| (s + v, n + 1));
+        10.0 * (sum / n as f32).log10()
+    }
+
+    #[test]
+    fn no_sound_is_much_louder_than_another() {
+        for rate in [44_100, 48_000, 96_000] {
+            let levels: Vec<f32> = (0..COUNT).map(|i| loudness(&render(i, rate), rate)).collect();
+            let (low, high) = levels.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+            assert!(high - low < 3.0, "{rate}: {levels:?}");
         }
     }
 
@@ -514,7 +547,7 @@ mod tests {
     fn the_airhorn_blasts_three_short_and_one_long() {
         let x = sound("airhorn");
         assert_eq!(onsets(&x, 48_000, 0.2, 0.5).len(), 4);
-        assert!(rms(cut(&x, 48_000, 0.6, 1.4)) > 0.35);
+        assert!(rms(cut(&x, 48_000, 0.6, 1.4)) > 0.45 * peak(&x));
         let hz = dominant(cut(&x, 48_000, 0.6, 1.3), 48_000, 300, 600);
         assert!((440.0..490.0).contains(&hz), "{hz}");
     }
@@ -538,7 +571,7 @@ mod tests {
         assert!(notes.windows(2).all(|w| w[1] < w[0] * 0.97), "{notes:?}");
         // The last one is held and wobbles: louder and quieter four or five times a second.
         let wahs = onsets(cut(&x, 48_000, 1.3, 2.3), 48_000, 0.5, 0.7).len();
-        assert!((3..=6).contains(&wahs), "{wahs}");
+        assert!((3..=6).contains(&wahs), "wahs {wahs}");
     }
 
     #[test]
@@ -548,7 +581,7 @@ mod tests {
         let long = cut(&x, 48_000, 0.35, 0.85);
         let hz = dominant(long, 48_000, 60, 180);
         assert!((100.0..125.0).contains(&hz), "{hz}");
-        assert!(rms(long) > 0.4 && above(long, 48_000, 600.0) > 0.03);
+        assert!(rms(long) > 0.5 * peak(&x) && above(long, 48_000, 600.0) > 0.03);
     }
 
     #[test]
