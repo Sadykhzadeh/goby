@@ -261,6 +261,7 @@ impl Host for Desktop {
         // Making or reading a sound takes long enough to hold up the window.
         let (cache, shared, key) = (self.sounds.clone(), self.shared.clone(), key.to_string());
         let unreadable = self.unreadable.clone();
+        let era = shared.era();
         crate::spawn(Box::new(move || {
             let samples = match built_in {
                 Some(i) => Some(sounds::render(i, engine::RATE)),
@@ -271,7 +272,7 @@ impl Host for Desktop {
                 return;
             };
             let clip = lock(&cache).keep(&key, size, samples.into());
-            shared.sound(Command::Play { id: id(&key), clip });
+            shared.sound_in(era, Command::Play { id: id(&key), clip });
         }));
     }
 

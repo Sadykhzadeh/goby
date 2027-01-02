@@ -60,6 +60,9 @@ pub struct Shared {
     /// Sounds asked for and not yet taken by the capture thread, which never waits for the lock.
     board: Mutex<Vec<Command>>,
     sound_volume: AtomicU32,
+    /// Counts stops and starts: a sound made ready after one is no longer wanted. Changed and
+    /// read only under the `board` lock.
+    era: AtomicU32,
 }
 
 impl Default for Shared {
@@ -84,6 +87,7 @@ impl Default for Shared {
             underruns: AtomicU32::new(0),
             board: Mutex::new(Vec::new()),
             sound_volume: AtomicU32::new(1f32.to_bits()),
+            era: AtomicU32::new(0),
         }
     }
 }
@@ -106,7 +110,31 @@ impl Shared {
 
     /// Hands a sound (or a stop) to the capture thread.
     pub fn sound(&self, command: Command) {
-        self.commands().push(command);
+        let mut commands = self.commands();
+        if matches!(command, Command::Stop) {
+            self.era.fetch_add(1, Relaxed);
+        }
+        commands.push(command);
+    }
+
+    /// Taken before making a sound ready, for `sound_in`.
+    pub fn era(&self) -> u32 {
+        self.era.load(Relaxed)
+    }
+
+    /// `sound`, unless there was a stop or a start since `era` was taken.
+    pub fn sound_in(&self, era: u32, command: Command) {
+        let mut commands = self.commands();
+        if self.era.load(Relaxed) == era {
+            commands.push(command);
+        }
+    }
+
+    /// A new engine: nothing asked of the one before is wanted.
+    fn new_era(&self) {
+        let mut commands = self.commands();
+        self.era.fetch_add(1, Relaxed);
+        commands.clear();
     }
 
     pub fn set_sound_volume(&self, volume: f32) {
@@ -398,7 +426,7 @@ impl Engine {
     /// it went.
     pub fn start(&mut self, input: &str, exclusive: bool, outputs: &[String]) {
         // A sound asked for while nothing ran must not go off now.
-        self.shared.commands().clear();
+        self.shared.new_era();
         let mut producers = Vec::new();
         let mut tasks = Vec::new();
         for (i, id) in outputs.iter().enumerate() {
@@ -611,6 +639,29 @@ mod tests {
         let mut block = [0.0f32; 3];
         board.mix(&mut block, 1.0);
         assert_eq!(block, [0.5, 0.5, 0.0]);
+    }
+
+    #[test]
+    fn a_sound_that_is_ready_after_a_stop_or_a_new_start_is_dropped() {
+        let shared = Shared::default();
+        let play = || Command::Play { id: 1, clip: vec![0.5f32; 1].into() };
+        let heard = || {
+            let mut board = Board::new(RATE);
+            shared.feed(&mut board);
+            let mut block = [0.0f32; 1];
+            board.mix(&mut block, 1.0);
+            block[0]
+        };
+        let era = shared.era();
+        shared.sound_in(era, play());
+        assert_eq!(heard(), 0.5);
+        shared.sound(Command::Stop);
+        shared.sound_in(era, play());
+        assert_eq!(heard(), 0.0, "stopped while it was being made");
+        let era = shared.era();
+        shared.new_era();
+        shared.sound_in(era, play());
+        assert_eq!(heard(), 0.0, "made for the engine before");
     }
 
     #[test]
