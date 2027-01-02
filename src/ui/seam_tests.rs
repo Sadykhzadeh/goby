@@ -1254,3 +1254,72 @@ fn only_the_waveforms_in_view_are_rendered() {
     app.draw(&Record::default());
     assert_eq!(app.glyphs.rendered(), shown, "the same tiles are rendered again every frame");
 }
+
+/// A page just clicked to and a wheel just turned, with the animations' clock started.
+fn animating() -> App<DemoHost> {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    app.gallery_max = 1000.0;
+    app.gallery_scroll.target = 500.0;
+    let r = hit(&app, Hit::Nav(Page::Settings));
+    app.down((r.l + 5.0, r.t + 5.0), false);
+    app.up();
+    app.advance();
+    app
+}
+
+/// Draws `frames` frames, evenly over `span`.
+fn run(app: &mut App<DemoHost>, span: Duration, frames: u32) {
+    let from = app.host.clock;
+    for i in 1..=frames {
+        app.host.clock = from + span * i / frames;
+        app.advance();
+    }
+}
+
+#[test]
+fn an_animation_gets_as_far_in_the_same_time_at_any_refresh_rate() {
+    let at = |hz: u32| {
+        let mut app = animating();
+        run(&mut app, Duration::from_secs(1) / 6, hz / 6);
+        (app.page_in.value, app.gallery_scroll.value)
+    };
+    let (page, scroll) = at(30);
+    assert!(page > 0.8 && page < 0.95 && scroll > 400.0, "{page} {scroll}");
+    for hz in [60, 144, 240] {
+        let (p, s) = at(hz);
+        assert!((p - page).abs() < 0.002 && (s - scroll).abs() < 1.0, "{hz} Hz: {p} {s}, not {page} {scroll}");
+    }
+}
+
+#[test]
+fn a_stall_does_not_skip_an_animation_to_its_end() {
+    let mut app = animating();
+    app.host.clock += Duration::from_secs(2);
+    app.advance();
+    assert!(app.page_in.value > 0.3 && app.page_in.value < 0.6, "{}", app.page_in.value);
+}
+
+#[test]
+fn frames_are_asked_for_only_until_the_animations_end() {
+    for hz in [30, 144, 1000] {
+        let mut app = animating();
+        assert!(app.moving());
+        run(&mut app, Duration::from_secs(2), 2 * hz);
+        assert!(!app.moving(), "{hz} Hz: {} {}", app.page_in.value, app.gallery_scroll.value);
+        app.dirty = false;
+        run(&mut app, Duration::from_secs(1), hz);
+        assert!(!app.dirty);
+    }
+}
+
+#[test]
+fn a_switch_asks_for_frames_the_moment_it_is_flipped() {
+    let (mut app, _) = window(demo::settings(), false, WIDTH);
+    assert!(!app.moving());
+    app.flip(Switch::Monitor);
+    assert!(app.moving());
+    // Time spent before the first frame is not part of the animation.
+    app.host.clock += Duration::from_secs(1);
+    app.advance();
+    assert_eq!(app.switches[Switch::Monitor as usize].value, 0.0);
+}

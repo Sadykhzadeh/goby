@@ -6,7 +6,7 @@ use std::time::Duration;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{
     DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmExtendFrameIntoClientArea,
-    DwmSetWindowAttribute,
+    DwmFlush, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
@@ -227,7 +227,28 @@ impl Win {
         }
     }
 
-    /// Ticks once a frame while the window can be seen. Otherwise only the device retry,
+    /// There is a frame to show without waiting for the timer. Never while drawing fails:
+    /// the timer is what tries that again.
+    fn wants_frame(&self) -> bool {
+        self.shown && self.host.gfx.is_some() && (self.dirty || self.moving())
+    }
+
+    /// Draws what is due and waits for the screen to take it.
+    fn frame(&mut self) {
+        // Asking about the programs takes a few milliseconds: before an animation's first
+        // frame, not in the middle of it.
+        self.look();
+        let first = self.animated.is_none();
+        self.advance();
+        self.paint();
+        if first {
+            // The animation starts when its first frame is handed over, however long that took.
+            self.animated = self.moving().then(|| self.host.now());
+        }
+        let _ = unsafe { DwmFlush() };
+    }
+
+    /// Ticks 30 times a second while the window can be seen. Otherwise only the device retry,
     /// program pinning and the tray tip need the timer, and twice a second is plenty.
     fn pace(&mut self, shown: bool) {
         let ms = if shown { 33 } else { 500 };
@@ -373,7 +394,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             WM_TIMER => {
                 app.shown = IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && !app.covered();
-                app.tick();
+                // Also what keeps animations going while a menu or a resize runs its own loop.
+                app.advance();
+                app.housekeep();
                 app.update_tip();
                 if app.dirty && app.shown {
                     let _ = InvalidateRect(Some(hwnd), None, false);
@@ -669,7 +692,22 @@ pub fn run(hidden: bool) -> Result<()> {
         }
 
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        loop {
+            // While something moves, everything waiting is handled first and then a frame is
+            // drawn; otherwise the thread sleeps until there is a message.
+            if app_of(hwnd).is_some_and(|app| app.wants_frame()) {
+                if !PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    if let Some(app) = app_of(hwnd) {
+                        app.frame();
+                    }
+                    continue;
+                }
+                if msg.message == WM_QUIT {
+                    break;
+                }
+            } else if !GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                break;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

@@ -134,17 +134,19 @@ pub extern "C" fn ui_resize(w: f32, h: f32) {
     app().resize(w, h);
 }
 
-/// One animation frame at `now` ms; `heard` says the microphone samples are new. Ticks at
-/// the app's 30 per second and draws when something changed. True while frames are wanted.
+/// One animation frame at `now` ms; `heard` says the microphone samples are new. Animates at
+/// the page's frame rate, ticks the rest at the app's 30 per second and draws when something
+/// changed. True while frames are wanted.
 #[unsafe(no_mangle)]
 pub extern "C" fn ui_frame(now: f64, heard: bool) -> bool {
     let s = state();
     s.app.host.clock = Duration::from_secs_f64(now.max(0.0) / 1000.0);
     s.app.host.fresh |= heard;
+    s.app.advance();
     let due = now - s.last_tick >= 32.0;
     if due {
         s.last_tick = now;
-        s.app.tick();
+        s.app.housekeep();
     }
     let drew = s.app.dirty;
     if drew {
@@ -152,7 +154,7 @@ pub extern "C" fn ui_frame(now: f64, heard: bool) -> bool {
         s.app.draw(&Web);
         s.app.dirty = false;
     }
-    drew || !due
+    drew || !due || s.app.moving()
 }
 
 #[unsafe(no_mangle)]

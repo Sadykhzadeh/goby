@@ -43,6 +43,8 @@ const RAIL_W: f32 = 56.0;
 /// Frames a list needs to settle after a click took something off it, about two thirds of a
 /// second: longer than Windows' usual double click.
 const SETTLE: u8 = 20;
+/// The step the animations' rates are given for.
+const TICK: Duration = Duration::from_millis(33);
 
 /// The version shown in Settings. The website's build names the app's, not its own.
 const VERSION: &str = match option_env!("GOBY_VERSION") {
@@ -231,7 +233,7 @@ struct Drag {
     from: (f32, f32),
 }
 
-/// Eases towards a target each frame; reports whether it is still moving.
+/// Eases towards a target over time; reports whether it is still moving.
 #[derive(Clone, Copy, Default)]
 struct Anim {
     value: f32,
@@ -242,7 +244,8 @@ impl Anim {
     #[inline(never)]
     fn step(&mut self, rate: f32) -> bool {
         let d = self.target - self.value;
-        if d.abs() < 0.001 {
+        // Far along a long list, a short enough step no longer changes an f32.
+        if d.abs() < 0.001 || (rate > 0.0 && self.value + d * rate == self.value) {
             self.value = self.target;
             return false;
         }
@@ -356,6 +359,8 @@ pub struct App<H: Host> {
     /// Something changed since the last frame was drawn.
     pub dirty: bool,
     quiet_frames: u32,
+    /// When the animations were last advanced; `None` while nothing moves.
+    animated: Option<Duration>,
     /// The window can be seen: shown, not minimised, not under a fullscreen game.
     pub shown: bool,
     /// The Programs page is on screen, so what each program records from is worth asking.
@@ -460,6 +465,7 @@ impl<H: Host> App<H> {
             voiced: Box::new([0.0; SCOPE_LEN]),
             dirty: true,
             quiet_frames: 0,
+            animated: None,
             shown: false,
             watching: false,
             still: false,
@@ -767,21 +773,65 @@ impl<H: Host> App<H> {
         }
     }
 
-    /// How far an animation moves towards its target in one tick.
-    fn rate(&self, rate: f32) -> f32 {
-        if self.still { 1.0 } else { rate }
+    fn switched(&self) -> [bool; 8] {
+        let s = &self.settings;
+        [s.enabled, s.gate, s.monitor, s.exclusive, s.tray, self.autostart, s.hotkeys, s.updates]
     }
 
-    /// Runs once a frame while the window can be seen, and slowly otherwise.
-    pub fn tick(&mut self) {
-        // The moment the Programs page comes into view, ask what each program records from
-        // rather than show what was true when it was last seen.
+    /// Something is on its way somewhere, and wants a frame for every refresh of the screen.
+    pub fn moving(&self) -> bool {
+        let sliding = [self.tab_x, self.tab_w, self.gallery_scroll, self.settings_scroll, self.page_in];
+        self.switches.iter().zip(self.switched()).any(|(a, on)| a.value != f32::from(on))
+            || sliding.iter().any(|a| a.value != a.target)
+    }
+
+    /// Moves the animations on by the time since the last call. The first call only starts
+    /// their clock, so what it took to get the first frame ready is not skipped over.
+    pub fn advance(&mut self) {
+        let now = self.host.now();
+        let since = self.animated.map_or(Duration::ZERO, |t| now.saturating_sub(t));
+        self.animate(since);
+        self.animated = self.moving().then_some(now);
+    }
+
+    fn animate(&mut self, since: Duration) {
+        // After a stall an animation goes on from where it was, not to where it would be.
+        let ticks = since.min(Duration::from_millis(50)).as_secs_f32() / TICK.as_secs_f32();
+        // A rate is the share of what is left that one tick covers.
+        let [slide, ease] = [0.35f32, 0.3].map(|r| if self.still { 1.0 } else { 1.0 - (1.0 - r).powf(ticks) });
+        let mut moving = false;
+        let on = self.switched();
+        for (a, on) in self.switches.iter_mut().zip(on) {
+            a.target = f32::from(on);
+            moving |= a.step(slide);
+        }
+        moving |= self.tab_x.step(ease) | self.tab_w.step(ease);
+        moving |= self.gallery_scroll.step(ease) | self.settings_scroll.step(ease) | self.page_in.step(slide);
+        self.dirty |= moving;
+    }
+
+    /// The moment the Programs page comes into view, asks what each program records from
+    /// rather than show what was true when it was last seen.
+    fn look(&mut self) {
         let watching = self.shown && self.page == Page::Programs;
         let looked = watching && !self.watching;
         self.watching = watching;
         if looked {
             self.sync_apps();
         }
+    }
+
+    /// One tick of the clock the tests drive the window by: a step of animation and the rest.
+    #[cfg(test)]
+    fn tick(&mut self) {
+        self.animate(TICK);
+        self.housekeep();
+    }
+
+    /// Everything that is not animation. Runs about 30 times a second while the window can be
+    /// seen, and slowly otherwise.
+    pub fn housekeep(&mut self) {
+        self.look();
         let now = self.host.now();
         if let Some(started) = self.host.started() {
             match started {
@@ -837,17 +887,6 @@ impl<H: Host> App<H> {
             }
             self.dirty = true;
         }
-        let s = &self.settings;
-        let on = [s.enabled, s.gate, s.monitor, s.exclusive, s.tray, self.autostart, s.hotkeys, s.updates];
-        let (slide, ease, rise) = (self.rate(0.35), self.rate(0.3), self.rate(0.35));
-        let mut moving = false;
-        for (a, on) in self.switches.iter_mut().zip(on) {
-            a.target = if on { 1.0 } else { 0.0 };
-            moving |= a.step(slide);
-        }
-        moving |= self.tab_x.step(ease) | self.tab_w.step(ease);
-        moving |= self.gallery_scroll.step(ease) | self.settings_scroll.step(ease) | self.page_in.step(rise);
-        self.dirty |= moving;
         if !self.shown {
             return;
         }
