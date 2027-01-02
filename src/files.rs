@@ -107,6 +107,12 @@ pub fn list(dir: &str) -> Vec<String> {
 
 /// Deletes a folder and everything in it. A link inside is removed, never followed.
 pub fn remove_dir_all(path: &str) {
+    remove_all_but(path, "");
+}
+
+/// As `remove_dir_all`, but a folder called `keep` directly inside that holds anything stays
+/// as it is, and then so does `path` around it.
+pub fn remove_all_but(path: &str, keep: &str) {
     unsafe {
         let mut found = WIN32_FIND_DATAW::default();
         if let Ok(find) = FindFirstFileW(&HSTRING::from(format!("{path}\\*")), &mut found) {
@@ -119,6 +125,9 @@ pub fn remove_dir_all(path: &str) {
                     if a & FILE_ATTRIBUTE_DIRECTORY.0 == 0 {
                         remove_file(&child);
                     } else if a & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+                        let _ = RemoveDirectoryW(&HSTRING::from(child));
+                    } else if name.eq_ignore_ascii_case(keep) {
+                        // Goes only if it is empty.
                         let _ = RemoveDirectoryW(&HSTRING::from(child));
                     } else {
                         remove_dir_all(&child);
@@ -232,6 +241,23 @@ mod tests {
         assert!(create_dirs(&format!("{one}\\below")).is_err(), "a file is in the way");
         remove_dir_all(&root);
         assert!(!exists(&root));
+    }
+
+    #[test]
+    fn a_folder_to_keep_stays_only_while_it_holds_something() {
+        let root = scratch("keep");
+        let sounds = format!("{root}\\sounds");
+        create_dirs(&format!("{root}\\update")).unwrap();
+        create_dirs(&sounds).unwrap();
+        assert!(write(&format!("{root}\\settings.ini"), b"voice=demon"));
+        assert!(write(&format!("{root}\\update\\goby.exe"), b"new"));
+        assert!(write(&format!("{sounds}\\mine.wav"), b"mine"));
+        remove_all_but(&root, "Sounds");
+        assert_eq!(read(&format!("{sounds}\\mine.wav")).as_deref(), Some(&b"mine"[..]));
+        assert!(!exists(&format!("{root}\\settings.ini")) && !exists(&format!("{root}\\update")));
+        assert!(remove_file(&format!("{sounds}\\mine.wav")));
+        remove_all_but(&root, "sounds");
+        assert!(!exists(&root), "nothing of the user's was left");
     }
 
     #[test]

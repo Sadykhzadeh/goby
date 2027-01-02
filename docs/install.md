@@ -6,8 +6,7 @@ Goby installs per user into `%LOCALAPPDATA%\Programs\Goby`, with a Start menu sh
 and an entry under **Settings > Apps**. Running a newer download updates it in place.
 Uninstall it from Settings > Apps: it closes Goby, hands the programs you chose back to
 the default microphone, gives the cable its VB-Audio names back, and removes its
-shortcuts, settings and folder, including the sounds you added (copy them out first to keep
-them). A chosen program that is not running then keeps hearing
+shortcuts, settings and folder. Sounds you added stay, in `%APPDATA%\Goby\sounds`. A chosen program that is not running then keeps hearing
 the cable until you pick its microphone in the Volume mixer; the uninstall dialog lists
 those programs.
 

@@ -461,7 +461,8 @@ pub fn uninstall(quiet: bool) {
     }
     set_start_with_windows(false);
     if let Some(dir) = Settings::dir() {
-        files::remove_dir_all(&dir);
+        // The sounds someone put in are theirs.
+        files::remove_all_but(&dir, "sounds");
     }
     if !quiet {
         let note = if left.is_empty() {
