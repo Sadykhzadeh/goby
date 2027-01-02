@@ -65,14 +65,24 @@ pub(super) struct Sound {
     pub name: String,
 }
 
-/// A built-in sound's id in words: "sad_trombone" is "Sad trombone".
+/// What a built-in sound is called. One this list does not know goes by its id.
 fn title(key: &str) -> String {
-    let mut name = key.replace('_', " ");
-    // ASCII only, as for program names.
-    if let Some(first) = name.get_mut(..1) {
-        first.make_ascii_uppercase();
-    }
-    name
+    let name = match key {
+        "airhorn" => tr!("sound.airhorn"),
+        "badumtss" => tr!("sound.badumtss"),
+        "sadtrombone" => tr!("sound.sadtrombone"),
+        "buzzer" => tr!("sound.buzzer"),
+        "ding" => tr!("sound.ding"),
+        "crickets" => tr!("sound.crickets"),
+        "drumroll" => tr!("sound.drumroll"),
+        "boing" => tr!("sound.boing"),
+        "laser" => tr!("sound.laser"),
+        "quack" => tr!("sound.quack"),
+        "whistle" => tr!("sound.whistle"),
+        "applause" => tr!("sound.applause"),
+        _ => key,
+    };
+    name.into()
 }
 
 impl<H: Host> App<H> {

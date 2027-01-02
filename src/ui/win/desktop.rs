@@ -221,25 +221,28 @@ impl Host for Desktop {
         if !self.engine.running() {
             return;
         }
-        let shared = self.shared.clone();
-        if let Some(i) = (0..sounds::COUNT).find(|&i| sounds::key(i) == key) {
-            let clip = lock(&self.sounds)
-                .get(key, 0)
-                .unwrap_or_else(|| lock(&self.sounds).keep(key, 0, sounds::render(i, engine::RATE).into()));
-            shared.sound(Command::Play { id: id(key), clip });
-            return;
-        }
-        let Some(path) = sounds_dir().map(|dir| format!("{dir}\\{key}")) else { return };
+        let built_in = (0..sounds::COUNT).find(|&i| sounds::key(i) == key);
         // The size tells a file that was replaced under the same name.
-        let Some(size) = files::size(&path) else { return };
+        let (path, size) = match built_in {
+            Some(_) => (String::new(), 0),
+            None => {
+                let Some(path) = sounds_dir().map(|dir| format!("{dir}\\{key}")) else { return };
+                let Some(size) = files::size(&path) else { return };
+                (path, size)
+            }
+        };
         if let Some(clip) = lock(&self.sounds).get(key, size) {
-            shared.sound(Command::Play { id: id(key), clip });
+            self.shared.sound(Command::Play { id: id(key), clip });
             return;
         }
-        // Reading a file takes long enough to hold up the window.
-        let (cache, key) = (self.sounds.clone(), key.to_string());
+        // Making or reading a sound takes long enough to hold up the window.
+        let (cache, shared, key) = (self.sounds.clone(), self.shared.clone(), key.to_string());
         crate::spawn(Box::new(move || {
-            if let Some(samples) = decode::decode(&path, engine::RATE) {
+            let samples = match built_in {
+                Some(i) => Some(sounds::render(i, engine::RATE)),
+                None => decode::decode(&path, engine::RATE),
+            };
+            if let Some(samples) = samples {
                 let clip = lock(&cache).keep(&key, size, samples.into());
                 shared.sound(Command::Play { id: id(&key), clip });
             }

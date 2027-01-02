@@ -1453,3 +1453,14 @@ fn a_digit_in_the_game_plays_its_sound_and_closes_the_picker() {
     app.flip(Switch::Hotkeys);
     assert!(app.host.picker.is_none());
 }
+
+#[test]
+fn every_built_in_sound_has_a_name_in_each_language() {
+    for ru in [false, true] {
+        let (app, _) = window(demo::settings(), ru, WIDTH);
+        assert_eq!(app.sounds.len(), crate::sounds::COUNT);
+        for sound in &app.sounds {
+            assert_ne!(sound.name, sound.key, "ru={ru}");
+        }
+    }
+}
